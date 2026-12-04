@@ -1,0 +1,211 @@
+package com.pairsync.app.service
+
+import android.app.Notification
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import com.pairsync.app.R
+import com.pairsync.app.data.local.AppPreferences
+import com.pairsync.app.data.remote.PairRepository
+import com.pairsync.app.data.remote.SupabaseProvider
+import com.pairsync.app.util.Constants
+import com.pairsync.app.util.NotificationHelper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.time.Instant
+
+/**
+ * Persistent foreground service that keeps the PairSync pipeline alive: presence heartbeats,
+ * usage/battery collection, wallpaper synchronisation, the realtime subscription and the
+ * activity observers.
+ */
+class SyncForegroundService : Service() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private lateinit var preferences: AppPreferences
+    private var repository: PairRepository? = null
+    private var wallpaperSync: WallpaperSyncManager? = null
+    private var realtimeSync: RealtimeSyncManager? = null
+    private var callLogObserver: CallLogObserver? = null
+    private var smsObserver: SmsContentObserver? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        preferences = AppPreferences(this)
+        NotificationHelper.ensureChannels(this)
+        promoteToForeground()
+
+        val client = SupabaseProvider.clientOrNull() ?: return
+        val repo = PairRepository(client)
+        repository = repo
+        wallpaperSync = WallpaperSyncManager(this, repo, preferences)
+
+        registerObservers()
+        realtimeSync = RealtimeSyncManager(preferences) { url -> applyRemoteWallpaper(url) }
+            .also { it.start() }
+        startLoops()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_REFRESH_NOTIFICATION -> promoteToForeground()
+            ACTION_SYNC_NOW -> scope.launch { runImmediateSync() }
+        }
+        return START_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        callLogObserver?.stop()
+        smsObserver?.stop()
+        realtimeSync?.stop()
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    /* ------------------------------------------------------------------ internals */
+
+    private fun promoteToForeground() {
+        val notification = buildNotification()
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        } else {
+            0
+        }
+        runCatching { ServiceCompat.startForeground(this, Constants.FOREGROUND_NOTIFICATION_ID, notification, type) }
+    }
+
+    private fun buildNotification(): Notification {
+        val muted = preferences.mutedNotifications
+        return NotificationCompat.Builder(this, NotificationHelper.channelId(muted))
+            .setSmallIcon(R.drawable.ic_stat_pairsync)
+            .setContentTitle(getString(R.string.foreground_notification_title))
+            .setContentText(getString(R.string.foreground_notification_text))
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setOngoing(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .build()
+    }
+
+    private fun registerObservers() {
+        callLogObserver = CallLogObserver(this) { number, type, duration, _ ->
+            val (who, body) = CallLogObserver.buildEntry(this, number, type, duration)
+            ActivityLogger.log(
+                context = this,
+                type = com.pairsync.app.data.model.ActivityType.CALL,
+                title = who,
+                body = body,
+                dedupeKey = ActivityLogger.keyOf(number, body)
+            )
+        }.also { it.start() }
+
+        smsObserver = SmsContentObserver(this) { address, body, _ ->
+            val sender = com.pairsync.app.util.ContactResolver.resolvePhoneNumber(this, address)
+            ActivityLogger.log(
+                context = this,
+                type = com.pairsync.app.data.model.ActivityType.SMS,
+                title = sender,
+                body = body,
+                dedupeKey = ActivityLogger.keyOf(address, body)
+            )
+        }.also { it.start() }
+    }
+
+    private fun startLoops() {
+        scope.launch {
+            while (isActive) {
+                runCatching { heartbeat() }
+                delay(PRESENCE_INTERVAL_MS)
+            }
+        }
+        scope.launch {
+            while (isActive) {
+                runCatching { collectUsage() }
+                delay(Constants.USAGE_SYNC_INTERVAL_MS)
+            }
+        }
+        scope.launch {
+            while (isActive) {
+                runCatching { wallpaperSync?.captureAndUploadOwnWallpaper() }
+                delay(Constants.WALLPAPER_SYNC_INTERVAL_MS)
+            }
+        }
+        scope.launch {
+            while (isActive) {
+                runCatching { pollRemoteWallpaper() }
+                delay(REMOTE_WALLPAPER_POLL_MS)
+            }
+        }
+    }
+
+    private suspend fun runImmediateSync() {
+        heartbeat()
+        collectUsage()
+        wallpaperSync?.captureAndUploadOwnWallpaper()
+    }
+
+    private suspend fun heartbeat() {
+        val repo = repository ?: return
+        val pairCode = preferences.pairCode ?: return
+        runCatching { repo.updateLastSeen(preferences.userId, Instant.now().toString()) }
+    }
+
+    private suspend fun collectUsage() {
+        val repo = repository ?: return
+        if (preferences.pairCode == null) return
+        UsageStatsCollector.collectAndUpload(this, repo, preferences)
+    }
+
+    /** Fallback for environments where realtime replication is not enabled for the table. */
+    private suspend fun pollRemoteWallpaper() {
+        val repo = repository ?: return
+        val manager = wallpaperSync ?: return
+        val status = runCatching { repo.fetchDeviceStatus(preferences.userId) }.getOrNull() ?: return
+        val url = status.currentWallpaperUrl ?: return
+        if (!url.contains(Constants.REMOTE_WALLPAPER_SUFFIX)) return
+        if (url == preferences.settings.value.lastAppliedRemoteWallpaperUrl) return
+        manager.applyRemoteWallpaper(url)
+    }
+
+    private suspend fun applyRemoteWallpaper(url: String) {
+        wallpaperSync?.applyRemoteWallpaper(url)
+    }
+
+    companion object {
+        const val ACTION_REFRESH_NOTIFICATION = "com.pairsync.app.action.REFRESH_NOTIFICATION"
+        const val ACTION_SYNC_NOW = "com.pairsync.app.action.SYNC_NOW"
+        private const val PRESENCE_INTERVAL_MS = 2L * 60L * 1000L
+        private const val REMOTE_WALLPAPER_POLL_MS = 60L * 1000L
+
+        /** Starts (or refreshes) the foreground service. */
+        fun start(context: Context) {
+            val intent = Intent(context, SyncForegroundService::class.java)
+            runCatching { context.startForegroundService(intent) }
+        }
+
+        /** Re-posts the foreground notification, e.g. after the mute switch changed. */
+        fun refreshNotification(context: Context) {
+            val intent = Intent(context, SyncForegroundService::class.java).setAction(ACTION_REFRESH_NOTIFICATION)
+            runCatching { context.startService(intent) }
+        }
+
+        /** Triggers an immediate synchronisation round. */
+        fun syncNow(context: Context) {
+            val intent = Intent(context, SyncForegroundService::class.java).setAction(ACTION_SYNC_NOW)
+            runCatching { context.startService(intent) }
+        }
+    }
+}

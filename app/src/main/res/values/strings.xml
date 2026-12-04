@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">PairSync</string>
+    <string name="notification_listener_label">PairSync activity sharing</string>
+    <string name="foreground_channel_visible">PairSync sync status</string>
+    <string name="foreground_channel_silent">PairSync sync status (silent)</string>
+    <string name="foreground_notification_title">PairSync is active</string>
+    <string name="foreground_notification_text">Sharing device activity with your partner</string>
+</resources>
