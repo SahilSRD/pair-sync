@@ -22,7 +22,7 @@ import java.time.Instant
  * Pairing data is read straight from [AppPreferences] instead of relying on ViewModel state so
  * the service keeps working when the UI process is not alive.
  */
-class PairNotificationListenerService : NotificationListenerService() {
+open class PairNotificationListenerService : NotificationListenerService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
