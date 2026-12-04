@@ -97,21 +97,23 @@ enum class ViewMode(val label: String) {
 }
 
 /** A single entry of the `app_usage_json` array. */
+@Serializable
 data class AppUsageEntry(
-    val appName: String,
-    val packageName: String,
-    val minutes: Int
+    @SerialName("appName") val appName: String,
+    @SerialName("packageName") val packageName: String,
+    @SerialName("minutes") val minutes: Int
 )
 
 /** A rendered activity feed row. */
+@Serializable
 data class ActivityItem(
-    val id: Long,
-    val type: ActivityType,
-    val title: String,
-    val body: String,
-    val timestamp: String?,
-    val ownerName: String,
-    val isMine: Boolean
+    @SerialName("id") val id: Long,
+    @SerialName("type") val type: ActivityType,
+    @SerialName("title") val title: String,
+    @SerialName("body") val body: String,
+    @SerialName("timestamp") val timestamp: String?,
+    @SerialName("owner_name") val ownerName: String,
+    @SerialName("is_mine") val isMine: Boolean
 )
 
 /** A snapshot of a phone (mine or the partner's). */

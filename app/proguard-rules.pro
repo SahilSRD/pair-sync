@@ -1,11 +1,22 @@
 # Keep Supabase / Ktor / kotlinx.serialization metadata intact.
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.**
+-dontnote kotlinx.serialization.SerializationKt
 
 -keepclassmembers class kotlinx.serialization.json.** {
     *** Companion;
 }
 -keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# Keep PairSync serializers and companion objects so kotlinx-serialization can resolve
+# every @Serializable model at runtime under R8 minification.
+-keep,includedescriptorclasses class com.pairsync.app.**$$serializer { *; }
+-keepclassmembers class com.pairsync.app.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.pairsync.app.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
 

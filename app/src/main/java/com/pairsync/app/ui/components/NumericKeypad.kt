@@ -2,6 +2,7 @@ package com.pairsync.app.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,7 +71,8 @@ fun NumericKeypad(
     onBackspace: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true
-) {    val rows = listOf(
+) {
+    val rows = listOf(
         listOf("1", "2", "3"),
         listOf("4", "5", "6"),
         listOf("7", "8", "9"),
@@ -78,16 +80,16 @@ fun NumericKeypad(
     )
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         rows.forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { key ->
                     when (key) {
-                        "" -> Box(modifier = Modifier.size(54.dp))
+                        "" -> Box(modifier = Modifier.size(72.dp))
                         "⌫" -> KeypadKey(
-                            modifier = Modifier.size(54.dp),
+                            modifier = Modifier.size(72.dp),
                             enabled = enabled,
                             onClick = onBackspace
                         ) {
@@ -95,11 +97,11 @@ fun NumericKeypad(
                                 imageVector = Icons.Rounded.Backspace,
                                 contentDescription = "Delete",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                         }
                         else -> KeypadKey(
-                            modifier = Modifier.size(54.dp),
+                            modifier = Modifier.size(72.dp),
                             enabled = enabled,
                             onClick = { onDigit(key) }
                         ) {
@@ -128,6 +130,11 @@ private fun KeypadKey(
             .clip(CircleShape)
             .background(
                 if (enabled) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent
+            )
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant,
+                shape = CircleShape
             )
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center

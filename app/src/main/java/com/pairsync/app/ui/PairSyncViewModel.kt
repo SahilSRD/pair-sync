@@ -144,11 +144,34 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
         return true
     }
 
-    /** Clears the PIN so the setup wizard can run again. */
+    /**
+     * Resets the PIN. This is destructive: it unpairs the device, wipes the pairing code and
+     * display name, stops the background sync service and restarts the setup wizard. An
+     * unauthorized user therefore cannot bypass the PIN without losing the existing pairing.
+     */
     fun resetPin() {
-        pinStore.clearPin()
-        _appState.value = AppState.Setup
-        _setupStep.value = SetupStep.Welcome
+        val repo = repository
+        val pairCode = preferences.pairCode
+        viewModelScope.launch {
+            if (repo != null && pairCode != null) {
+                runCatching { repo.detachFromRoom(pairCode, preferences.userId) }
+            }
+            preferences.clearPairing()
+            preferences.setDisplayName("")
+            pinStore.clearPin()
+            stopSyncService()
+            pollJob?.cancel()
+            pairingJob?.cancel()
+            _appState.value = AppState.Setup
+            _setupStep.value = SetupStep.Welcome
+            _homeState.update {
+                HomeUiState(
+                    configured = SupabaseProvider.isConfigured,
+                    filter = it.filter,
+                    viewMode = it.viewMode
+                )
+            }
+        }
     }
 
     /* ------------------------------------------------------------------ setup */

@@ -1,5 +1,6 @@
 package com.pairsync.app
 
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -10,7 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -30,7 +31,7 @@ import com.pairsync.app.data.model.ViewMode
 import com.pairsync.app.ui.AppState
 import com.pairsync.app.ui.PairSyncViewModel
 import com.pairsync.app.ui.screens.HomeScreen
-import com.pairsync.app.ui.screens.LockScreen
+import com.pairsync.app.ui.screens.PinLockScreen
 import com.pairsync.app.ui.screens.SettingsScreen
 import com.pairsync.app.ui.screens.SetupScreen
 import com.pairsync.app.ui.theme.PairSyncTheme
@@ -41,7 +42,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // Edge-to-edge with a dark system-bar style keeps the status-bar clock, LTE and battery
+        // icons crisp white on a transparent background.
+        enableEdgeToEdge(
+            statusBarStyle = androidx.activity.SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = androidx.activity.SystemBarStyle.dark(Color.TRANSPARENT)
+        )
         setContent {
             PairSyncTheme {
                 PairSyncRoot(viewModel = viewModel)
@@ -95,7 +101,7 @@ private fun PairSyncRoot(viewModel: PairSyncViewModel) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .systemBarsPadding()
         ) {
             when (appState) {
                 AppState.Loading -> Box(
@@ -117,9 +123,9 @@ private fun PairSyncRoot(viewModel: PairSyncViewModel) {
                     onFinishSetup = viewModel::finishSetup
                 )
 
-                AppState.Locked -> LockScreen(
+                AppState.Locked -> PinLockScreen(
                     onUnlock = viewModel::unlock,
-                    onForgotPin = viewModel::resetPin
+                    onResetPin = viewModel::resetPin
                 )
 
                 AppState.Home -> if (controlsVisible) {
