@@ -14,6 +14,7 @@ import com.pairsync.app.data.model.DeviceSnapshot
 import com.pairsync.app.data.model.ViewMode
 import com.pairsync.app.data.remote.ActivityInsertRow
 import com.pairsync.app.data.remote.ActivityRow
+import com.pairsync.app.data.remote.ChatMessageRow
 import com.pairsync.app.data.remote.DeviceStatusRow
 import com.pairsync.app.data.remote.PairRepository
 import com.pairsync.app.data.remote.RoomRow
@@ -25,6 +26,7 @@ import com.pairsync.app.service.WallpaperSyncManager
 import com.pairsync.app.util.Constants
 import com.pairsync.app.util.ImageCompressor
 import com.pairsync.app.util.MediaSaver
+import com.pairsync.app.util.NotificationHelper
 import com.pairsync.app.util.PairCode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -68,7 +70,9 @@ data class HomeUiState(
     val filter: ActivityFilter = ActivityFilter.ALL,
     val viewMode: ViewMode = ViewMode.PARTNER,
     val waitingForPartner: Boolean = false,
-    val lastSyncError: String? = null
+    val lastSyncError: String? = null,
+    val chatMessages: List<ChatMessageRow> = emptyList(),
+    val unreadChatCount: Int = 0
 )
 
 /**
@@ -101,8 +105,16 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
 
     val settings: StateFlow<SharingSettings> = preferences.settings
 
+    /** Stable local user id used to align chat bubbles and detect partner messages. */
+    val myUserId: String
+        get() = preferences.userId
+
     private var pollJob: Job? = null
     private var pairingJob: Job? = null
+    private var chatJob: Job? = null
+    private var chatVisible = false
+    private var chatPrimed = false
+    private var lastChatId: Long = 0L
     private var lockSuppressed = false
     private var stateBeforeLock: AppState = AppState.Home
 
@@ -165,6 +177,9 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
             stopSyncService()
             pollJob?.cancel()
             pairingJob?.cancel()
+            chatJob?.cancel()
+            chatPrimed = false
+            lastChatId = 0L
             _appState.value = AppState.Setup
             _setupStep.value = SetupStep.Welcome
             _homeState.update {
@@ -299,6 +314,9 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
             stopSyncService()
             pollJob?.cancel()
             pairingJob?.cancel()
+            chatJob?.cancel()
+            chatPrimed = false
+            lastChatId = 0L
             _homeState.update {
                 HomeUiState(
                     configured = SupabaseProvider.isConfigured,
@@ -437,6 +455,37 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
         return true
     }
 
+    /** Sends a chat message to the partner via Supabase chat_messages. */
+    fun sendChatMessage(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val api = rest ?: run {
+            emit("Supabase is not configured for this build")
+            return
+        }
+        val pairCode = preferences.pairCode ?: run {
+            emit("Pair with your partner to chat")
+            return
+        }
+        viewModelScope.launch {
+            runCatching { api.sendChatMessage(pairCode, preferences.userId, trimmed) }
+                .onFailure { emit("Could not send the message") }
+            refreshChat(notify = false)
+        }
+    }
+
+    /**
+     * Tells the ViewModel whether the chat tab is currently visible. Drives 3 second polling
+     * while chatting and 10 second polling in the background, and clears the unread badge.
+     */
+    fun setChatVisible(visible: Boolean) {
+        chatVisible = visible
+        if (visible) {
+            _homeState.update { it.copy(unreadChatCount = 0) }
+            viewModelScope.launch { refreshChat(notify = false) }
+        }
+    }
+
     /* --------------------------------------------------------------- internal */
 
     private fun onEnteredHome() {
@@ -449,6 +498,7 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
         }
         startSyncService()
         startPolling()
+        startChatPolling()
         refresh()
     }
 
@@ -469,6 +519,64 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
                 refreshInternal()
                 delay(5_000L)
             }
+        }
+    }
+
+    private fun startChatPolling() {
+        chatJob?.cancel()
+        chatJob = viewModelScope.launch {
+            while (isActive) {
+                refreshChat(notify = !chatVisible)
+                delay(if (chatVisible) 3_000L else 10_000L)
+            }
+        }
+    }
+
+    private suspend fun refreshChat(notify: Boolean) {
+        val api = rest ?: return
+        val pairCode = preferences.pairCode
+        if (pairCode.isNullOrBlank()) {
+            chatPrimed = false
+            lastChatId = 0L
+            _homeState.update { it.copy(chatMessages = emptyList(), unreadChatCount = 0) }
+            return
+        }
+        val messages = runCatching { api.fetchChatMessages(pairCode, 100) }
+            .getOrNull() ?: return
+        val maxId = messages.maxOfOrNull { it.id } ?: 0L
+
+        if (!chatPrimed) {
+            chatPrimed = true
+            lastChatId = maxId
+            _homeState.update { it.copy(chatMessages = messages) }
+            return
+        }
+
+        val fresh = messages.filter { it.id > lastChatId && it.sender_id != preferences.userId }
+        lastChatId = maxId
+
+        if (fresh.isEmpty()) {
+            if (_homeState.value.chatMessages != messages) {
+                _homeState.update { it.copy(chatMessages = messages) }
+            }
+            return
+        }
+
+        val added = if (chatVisible) 0 else fresh.size
+        _homeState.update {
+            it.copy(
+                chatMessages = messages,
+                unreadChatCount = if (chatVisible) 0 else it.unreadChatCount + added
+            )
+        }
+
+        if (notify && !preferences.mutedNotifications) {
+            val latest = fresh.last()
+            NotificationHelper.showChatMessage(
+                getApplication(),
+                "New message",
+                latest.message
+            )
         }
     }
 
@@ -599,6 +707,7 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
     override fun onCleared() {
         pollJob?.cancel()
         pairingJob?.cancel()
+        chatJob?.cancel()
         super.onCleared()
     }
 }

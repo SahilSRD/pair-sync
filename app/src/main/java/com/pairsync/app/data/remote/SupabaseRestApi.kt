@@ -275,6 +275,58 @@ class SupabaseRestApi(private val context: Context) {
         }
     }
 
+    /* ----------------------------------------------------------- chat messages */
+
+    /** Sends a chat message via `POST /rest/v1/chat_messages`. */
+    suspend fun sendChatMessage(
+        pairCode: String,
+        senderId: String,
+        message: String
+    ): Long? = withContext(Dispatchers.IO) {
+        val now = java.time.Instant.now().toString()
+        val body = json.encodeToString(
+            ChatMessageInsertRow.serializer(),
+            ChatMessageInsertRow(
+                id = null,
+                pair_code = pairCode,
+                sender_id = senderId,
+                message = message,
+                created_at = now
+            )
+        )
+        val response = httpClient.post("$restBase/chat_messages") {
+            contentType(ContentType.Application.Json)
+            setBody(body)
+            header("apikey", BuildConfig.SUPABASE_ANON_KEY)
+            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            header("Prefer", "return=representation")
+        }
+        if (response.status.isSuccess()) {
+            val inserted = decodeJsonArray(response.bodyAsText(), ChatMessageRow.serializer())
+            inserted.firstOrNull()?.id
+        } else {
+            null
+        }
+    }
+
+    /** Fetches chat messages via `GET /rest/v1/chat_messages?pair_code=eq.X&order=created_at.asc&limit=100`. */
+    suspend fun fetchChatMessages(pairCode: String, limit: Int = 100): List<ChatMessageRow> =
+        withContext(Dispatchers.IO) {
+            val url =
+                "$restBase/chat_messages?pair_code=eq.$pairCode&order=created_at.asc&limit=$limit&select=*"
+            val response = httpClient.get(url) {
+                header("apikey", BuildConfig.SUPABASE_ANON_KEY)
+                header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            }
+            when {
+                response.status.isSuccess() -> decodeJsonArray(
+                    response.bodyAsText(),
+                    ChatMessageRow.serializer()
+                )
+                else -> emptyList()
+            }
+        }
+
     /* ----------------------------------------------------------- shutdown */
 
     fun close() = httpClient.close()
@@ -323,4 +375,22 @@ data class ActivityRow(
     @SerialName("title") val title: String?,
     @SerialName("body") val body: String?,
     @SerialName("timestamp") val timestamp: String?
+)
+
+@Serializable
+data class ChatMessageRow(
+    @SerialName("id") val id: Long,
+    @SerialName("pair_code") val pair_code: String,
+    @SerialName("sender_id") val sender_id: String,
+    @SerialName("message") val message: String,
+    @SerialName("created_at") val created_at: String
+)
+
+@Serializable
+data class ChatMessageInsertRow(
+    @SerialName("id") val id: Long? = null,
+    @SerialName("pair_code") val pair_code: String,
+    @SerialName("sender_id") val sender_id: String,
+    @SerialName("message") val message: String,
+    @SerialName("created_at") val created_at: String
 )

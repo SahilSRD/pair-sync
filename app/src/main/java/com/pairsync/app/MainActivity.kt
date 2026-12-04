@@ -30,7 +30,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pairsync.app.data.model.ViewMode
 import com.pairsync.app.ui.AppState
 import com.pairsync.app.ui.PairSyncViewModel
-import com.pairsync.app.ui.screens.HomeScreen
+import com.pairsync.app.ui.screens.DashboardScreen
+import com.pairsync.app.ui.screens.DashboardTab
 import com.pairsync.app.ui.screens.PinLockScreen
 import com.pairsync.app.ui.screens.SettingsScreen
 import com.pairsync.app.ui.screens.SetupScreen
@@ -63,6 +64,11 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         viewModel.lock()
     }
+
+    override fun onStop() {
+        super.onStop()
+        viewModel.setChatVisible(false)
+    }
 }
 
 @Composable
@@ -73,7 +79,14 @@ private fun PairSyncRoot(viewModel: PairSyncViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
 
     var controlsVisible by remember { mutableStateOf(false) }
+    var dashboardTab by remember { mutableStateOf(DashboardTab.Overview) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(dashboardTab, controlsVisible, appState) {
+        viewModel.setChatVisible(
+            appState == AppState.Home && !controlsVisible && dashboardTab == DashboardTab.Chat
+        )
+    }
 
     LaunchedEffect(Unit) {
         viewModel.messages.collect { message ->
@@ -143,10 +156,14 @@ private fun PairSyncRoot(viewModel: PairSyncViewModel) {
                         onBack = { controlsVisible = false }
                     )
                 } else {
-                    HomeScreen(
+                    DashboardScreen(
                         state = homeState,
+                        tab = dashboardTab,
+                        chatMessages = homeState.chatMessages,
+                        unreadChatCount = homeState.unreadChatCount,
+                        myUserId = viewModel.myUserId,
+                        onTabChange = { dashboardTab = it },
                         onViewModeChange = viewModel::setViewMode,
-                        onFilterChange = viewModel::setFilter,
                         onChangeWallpaper = {
                             viewModel.suppressNextLock()
                             imagePicker.launch(
@@ -166,7 +183,12 @@ private fun PairSyncRoot(viewModel: PairSyncViewModel) {
                         },
                         onOpenControls = { controlsVisible = true },
                         onCreatePairCode = viewModel::createPairCode,
-                        onJoinPairCode = viewModel::joinPairCode
+                        onJoinPairCode = viewModel::joinPairCode,
+                        onSendMessage = { text ->
+                            viewModel.sendChatMessage(text)
+                        },
+                        onFilterChange = viewModel::setFilter,
+                        onRefresh = { viewModel.refresh() }
                     )
                 }
             }

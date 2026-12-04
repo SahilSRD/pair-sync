@@ -1,6 +1,8 @@
 package com.pairsync.app.ui.screens
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.rounded.Backspace
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -28,12 +31,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import com.pairsync.app.ui.components.NumericKeypad
 import com.pairsync.app.ui.components.PinDots
+import com.pairsync.app.ui.theme.PetalOnPrimaryContainer
+import com.pairsync.app.ui.theme.PetalPrimary
+import com.pairsync.app.ui.theme.PetalPrimaryContainer
 
 /**
  * Upgraded PIN lock screen.
@@ -81,17 +88,7 @@ fun PinLockScreen(
         Box(modifier = Modifier.weight(0.18f))
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(
-                modifier = Modifier.size(64.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Lock,
-                    contentDescription = "Locked",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(40.dp)
-                )
-            }
+            RoseGlowBadge()
             Spacer(modifier = Modifier.height(16.dp))
             Text(
                 text = "PairSync",
@@ -182,3 +179,47 @@ fun PinLockScreen(
 /** Inline spacer helper used for vertical balancing. */
 @Composable
 private fun Spacer(modifier: Modifier) = Box(modifier = modifier)
+
+/** Glowing rose lock/heart badge shown above the PIN entry. */
+@Composable
+private fun RoseGlowBadge() {
+    Box(
+        modifier = Modifier
+            .size(96.dp)
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        PetalPrimary.copy(alpha = 0.45f),
+                        PetalPrimary.copy(alpha = 0.12f),
+                        Color.Transparent
+                    )
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(CircleShape)
+                .background(PetalPrimaryContainer)
+                .border(1.dp, PetalPrimary.copy(alpha = 0.65f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Favorite,
+                contentDescription = "Locked",
+                tint = PetalPrimary,
+                modifier = Modifier.size(30.dp)
+            )
+            Icon(
+                imageVector = Icons.Default.Lock,
+                contentDescription = null,
+                tint = PetalOnPrimaryContainer,
+                modifier = Modifier
+                    .size(13.dp)
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp)
+            )
+        }
+    }
+}
