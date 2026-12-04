@@ -16,9 +16,10 @@ import kotlinx.serialization.json.Json
  * The URL and the anonymous key are injected at build time through `BuildConfig` so no secret
  * ever ends up in the repository.
  *
- * The [KotlinXSerializer] with `encodeDefaults = true` is explicitly registered so kotlinx-serialization
- * can resolve every Kotlin type used in the Supabase models (including `java.util.List`-backed
- * collections) instead of falling back to an unresolvable serializer.
+ * The [KotlinXSerializer] with `encodeDefaults = true` and `isLenient = true` is explicitly
+ * registered so kotlinx-serialization can resolve every Kotlin type used in the Supabase models
+ * (including `java.util.List`-backed collections) instead of falling back to an unresolvable
+ * serializer.
  */
 object SupabaseProvider {
 
@@ -33,7 +34,13 @@ object SupabaseProvider {
         }
         createSupabaseClient(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_ANON_KEY) {
             httpEngine = Android.create()
-            defaultSerializer = KotlinXSerializer(Json { ignoreUnknownKeys = true; encodeDefaults = true })
+            defaultSerializer = KotlinXSerializer(
+                Json {
+                    ignoreUnknownKeys = true
+                    encodeDefaults = true
+                    isLenient = true
+                }
+            )
             install(Postgrest)
             install(Realtime)
             install(Storage)

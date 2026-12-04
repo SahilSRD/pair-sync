@@ -10,6 +10,8 @@ import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.storage.storage
 import io.ktor.http.ContentType
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import java.time.Instant
 
 /**
@@ -50,7 +52,10 @@ class PairRepository(private val client: SupabaseClient) {
     /** Creates a new room. Returns false when the code is already taken. */
     suspend fun createRoom(pairCode: String, userId: String): Boolean = try {
         client.from(Constants.TABLE_ROOMS).insert(
-            RoomEntity(pairCode = pairCode, userAId = userId, userBId = null)
+            buildJsonObject {
+                put("pair_code", JsonPrimitive(pairCode))
+                put("user_a_id", JsonPrimitive(userId))
+            }
         )
         true
     } catch (error: Exception) {
@@ -92,7 +97,7 @@ class PairRepository(private val client: SupabaseClient) {
     /** Inserts or updates the status row of a device. */
     suspend fun upsertDeviceStatus(status: DeviceStatusEntity) {
         client.from(Constants.TABLE_DEVICE_STATUS)
-            .upsert(listOf(status)) { onConflict = "user_id" }
+            .upsert(status) { onConflict = "user_id" }
     }
 
     /** Reads the status row of a device. */
