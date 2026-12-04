@@ -2,9 +2,8 @@ package com.pairsync.app.service
 
 import android.content.Context
 import com.pairsync.app.data.local.AppPreferences
-import com.pairsync.app.data.model.ActivityInsert
+import com.pairsync.app.data.remote.ActivityInsertRow
 import com.pairsync.app.data.model.ActivityType
-import com.pairsync.app.data.remote.PairRepository
 import com.pairsync.app.data.remote.SupabaseProvider
 import com.pairsync.app.util.ImageCompressor
 import kotlinx.coroutines.CoroutineScope
@@ -16,7 +15,7 @@ import java.util.Collections
 
 /**
  * Single entry point used by every activity collector (notifications, calls, SMS) to publish an
- * entry into the shared `activity_feed`.
+ * entry into the shared `activity_feed` via [SupabaseProvider.rest].
  */
 object ActivityLogger {
 
@@ -43,14 +42,15 @@ object ActivityLogger {
 
         if (dedupeKey != null && !rememberKey(dedupeKey)) return
 
-        val repository = SupabaseProvider.clientOrNull()?.let { PairRepository(it) } ?: return
+        val api = SupabaseProvider.restOrNull() ?: return
 
         scope.launch {
             runCatching {
-                repository.insertActivity(
-                    ActivityInsert(
-                        userId = preferences.userId,
-                        pairCode = pairCode,
+                api.insertActivity(
+                    ActivityInsertRow(
+                        id = null,
+                        user_id = preferences.userId,
+                        pair_code = pairCode,
                         type = type.wire,
                         title = title.trim(),
                         body = body.trim(),

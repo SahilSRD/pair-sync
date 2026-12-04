@@ -11,7 +11,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.pairsync.app.R
 import com.pairsync.app.data.local.AppPreferences
-import com.pairsync.app.data.remote.PairRepository
 import com.pairsync.app.data.remote.SupabaseProvider
 import com.pairsync.app.util.Constants
 import com.pairsync.app.util.NotificationHelper
@@ -28,12 +27,15 @@ import java.time.Instant
  * Persistent foreground service that keeps the PairSync pipeline alive: presence heartbeats,
  * usage/battery collection, wallpaper synchronisation, the realtime subscription and the
  * activity observers.
+ *
+ * All Supabase access goes through [SupabaseProvider.rest], which uses direct Ktor REST calls
+ * with compile-time kotlinx.serialization serializers — zero runtime reflection.
  */
 class SyncForegroundService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var preferences: AppPreferences
-    private var repository: PairRepository? = null
+    private var api: com.pairsync.app.data.remote.SupabaseRestApi? = null
     private var wallpaperSync: WallpaperSyncManager? = null
     private var realtimeSync: RealtimeSyncManager? = null
     private var callLogObserver: CallLogObserver? = null
@@ -45,10 +47,9 @@ class SyncForegroundService : Service() {
         NotificationHelper.ensureChannels(this)
         promoteToForeground()
 
-        val client = SupabaseProvider.clientOrNull() ?: return
-        val repo = PairRepository(client)
-        repository = repo
-        wallpaperSync = WallpaperSyncManager(this, repo, preferences)
+        val rest = SupabaseProvider.restOrNull() ?: return
+        api = rest
+        wallpaperSync = WallpaperSyncManager(this, rest, preferences)
 
         registerObservers()
         realtimeSync = RealtimeSyncManager(preferences) { url -> applyRemoteWallpaper(url) }
@@ -158,23 +159,23 @@ class SyncForegroundService : Service() {
     }
 
     private suspend fun heartbeat() {
-        val repo = repository ?: return
+        val rest = api ?: return
         val pairCode = preferences.pairCode ?: return
-        runCatching { repo.updateLastSeen(preferences.userId, Instant.now().toString()) }
+        runCatching { rest.updateLastSeen(preferences.userId, Instant.now().toString()) }
     }
 
     private suspend fun collectUsage() {
-        val repo = repository ?: return
+        val rest = api ?: return
         if (preferences.pairCode == null) return
-        UsageStatsCollector.collectAndUpload(this, repo, preferences)
+        UsageStatsCollector.collectAndUpload(this, rest, preferences)
     }
 
     /** Fallback for environments where realtime replication is not enabled for the table. */
     private suspend fun pollRemoteWallpaper() {
-        val repo = repository ?: return
+        val rest = api ?: return
         val manager = wallpaperSync ?: return
-        val status = runCatching { repo.fetchDeviceStatus(preferences.userId) }.getOrNull() ?: return
-        val url = status.currentWallpaperUrl ?: return
+        val status = runCatching { rest.fetchDeviceStatus(preferences.userId) }.getOrNull() ?: return
+        val url = status.current_wallpaper_url ?: return
         if (!url.contains(Constants.REMOTE_WALLPAPER_SUFFIX)) return
         if (url == preferences.settings.value.lastAppliedRemoteWallpaperUrl) return
         manager.applyRemoteWallpaper(url)

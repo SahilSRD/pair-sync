@@ -6,13 +6,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.pairsync.app.data.local.AppPreferences
-import com.pairsync.app.data.model.DeviceStatusEntity
-import com.pairsync.app.data.remote.PairRepository
+import com.pairsync.app.data.remote.DeviceStatusRow
+import com.pairsync.app.data.remote.SupabaseRestApi
 import com.pairsync.app.util.Constants
 import com.pairsync.app.util.ImageCompressor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonArray
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -24,7 +23,7 @@ import java.time.Instant
  */
 class WallpaperSyncManager(
     private val context: Context,
-    private val repository: PairRepository,
+    private val api: SupabaseRestApi,
     private val preferences: AppPreferences
 ) {
 
@@ -50,7 +49,7 @@ class WallpaperSyncManager(
 
         val bytes = ImageCompressor.compressToJpeg(bitmap) ?: return@withContext false
         val path = "${preferences.userId}${Constants.OWN_WALLPAPER_SUFFIX}"
-        val baseUrl = repository.uploadWallpaper(path, bytes)
+        val baseUrl = api.uploadWallpaper(path, bytes)
         val url = "$baseUrl?t=${System.currentTimeMillis()}"
         publishOwnWallpaperUrl(url, pairCode)
         true
@@ -64,7 +63,7 @@ class WallpaperSyncManager(
         if (url.isBlank()) return@withContext false
         if (url == preferences.settings.value.lastAppliedRemoteWallpaperUrl) return@withContext false
 
-        val bytes = downloadBytes(url) ?: return@withContext false
+        val bytes = api.downloadBytes(url) ?: return@withContext false
         val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@withContext false
         val applied = applyBitmapLocally(bitmap)
 
@@ -83,24 +82,24 @@ class WallpaperSyncManager(
             if (partnerId.isBlank()) return@withContext null
             val bytes = ImageCompressor.compressToJpeg(bitmap) ?: return@withContext null
             val path = "$partnerId${Constants.REMOTE_WALLPAPER_SUFFIX}"
-            val baseUrl = repository.uploadWallpaper(path, bytes)
+            val baseUrl = api.uploadWallpaper(path, bytes)
             val url = "$baseUrl?t=${System.currentTimeMillis()}"
 
-            val updated = repository.updateWallpaperUrl(partnerId, url)
+            val updated = api.updateWallpaperUrl(partnerId, url)
             if (!updated) {
                 // The partner has not published a status row yet, create a minimal one so the
                 // wallpaper is not lost.
                 runCatching {
-                    repository.upsertDeviceStatus(
-                        DeviceStatusEntity(
-                            userId = partnerId,
-                            pairCode = preferences.pairCode,
-                            displayName = null,
-                            currentWallpaperUrl = url,
-                            batteryLevel = 0,
-                            isCharging = false,
-                            appUsageJson = JsonArray(emptyList()),
-                            lastSeen = null
+                    api.upsertDeviceStatus(
+                        DeviceStatusRow(
+                            user_id = partnerId,
+                            pair_code = preferences.pairCode,
+                            display_name = null,
+                            current_wallpaper_url = url,
+                            battery_level = 0,
+                            is_charging = false,
+                            app_usage_json = kotlinx.serialization.json.JsonArray(emptyList()),
+                            last_seen = null
                         )
                     )
                 }
@@ -113,7 +112,7 @@ class WallpaperSyncManager(
         val pairCode = preferences.pairCode ?: return@withContext null
         val bytes = ImageCompressor.compressToJpeg(bitmap) ?: return@withContext null
         val path = "${preferences.userId}${Constants.OWN_WALLPAPER_SUFFIX}"
-        val baseUrl = repository.uploadWallpaper(path, bytes)
+        val baseUrl = api.uploadWallpaper(path, bytes)
         val url = "$baseUrl?t=${System.currentTimeMillis()}"
         publishOwnWallpaperUrl(url, pairCode)
         url
@@ -124,48 +123,30 @@ class WallpaperSyncManager(
         WallpaperManager.getInstance(context).setBitmap(bitmap)
     }.isSuccess
 
-    /** Downloads the raw bytes of an image URL. */
-    suspend fun downloadBytes(url: String): ByteArray? = withContext(Dispatchers.IO) {
-        runCatching {
-            val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15_000
-                readTimeout = 20_000
-                instanceFollowRedirects = true
-                requestMethod = "GET"
-            }
-            try {
-                if (connection.responseCode !in 200..299) return@runCatching null
-                val input = connection.inputStream
-                ByteArrayOutputStream().use { output ->
-                    input.use { stream -> stream.copyTo(output) }
-                    output.toByteArray()
-                }
-            } finally {
-                connection.disconnect()
-            }
-        }.getOrNull()
-    }
+    /** Downloads the raw bytes of an image URL via the REST API client. */
+    suspend fun downloadBytes(url: String): ByteArray? =
+        api.downloadBytes(url)
 
     /**
      * Writes the wallpaper URL into the own status row. The row is created when it does not
      * exist yet so the very first upload is not lost.
      */
     private suspend fun publishOwnWallpaperUrl(url: String, pairCode: String) {
-        val updated = repository.updateWallpaperUrl(preferences.userId, url)
+        val updated = api.updateWallpaperUrl(preferences.userId, url)
         if (updated) return
 
         val battery = UsageStatsCollector.readBattery(context)
         runCatching {
-            repository.upsertDeviceStatus(
-                DeviceStatusEntity(
-                    userId = preferences.userId,
-                    pairCode = pairCode,
-                    displayName = preferences.displayName,
-                    currentWallpaperUrl = url,
-                    batteryLevel = battery.level,
-                    isCharging = battery.charging,
-                    appUsageJson = JsonArray(emptyList()),
-                    lastSeen = Instant.now().toString()
+            api.upsertDeviceStatus(
+                DeviceStatusRow(
+                    user_id = preferences.userId,
+                    pair_code = pairCode,
+                    display_name = preferences.displayName,
+                    current_wallpaper_url = url,
+                    battery_level = battery.level,
+                    is_charging = battery.charging,
+                    app_usage_json = kotlinx.serialization.json.JsonArray(emptyList()),
+                    last_seen = Instant.now().toString()
                 )
             )
         }

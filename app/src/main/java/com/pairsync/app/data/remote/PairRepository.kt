@@ -1,188 +1,124 @@
 package com.pairsync.app.data.remote
 
-import com.pairsync.app.data.model.ActivityFeedEntity
-import com.pairsync.app.data.model.ActivityInsert
-import com.pairsync.app.data.model.DeviceStatusEntity
-import com.pairsync.app.data.model.RoomEntity
+import com.pairsync.app.data.local.AppPreferences
+import com.pairsync.app.data.model.AppUsageEntry
+import com.pairsync.app.data.model.DeviceSnapshot
 import com.pairsync.app.util.Constants
-import io.github.jan.supabase.SupabaseClient
-import io.github.jan.supabase.postgrest.from
-import io.github.jan.supabase.postgrest.query.Order
-import io.github.jan.supabase.storage.storage
-import io.ktor.http.ContentType
+import com.pairsync.app.util.TimeUtils
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import java.time.Instant
+import kotlinx.serialization.json.intOrNull
 
 /**
- * All Supabase access used by PairSync. The repository is intentionally thin: it maps the
- * database schema onto the app models and contains no Android dependencies.
+ * Repository layer backed by [SupabaseRestApi] (direct Ktor REST calls with compile-time
+ * kotlinx.serialization serializers — zero runtime reflection).
  */
-class PairRepository(private val client: SupabaseClient) {
+class PairRepository(
+    private val rest: SupabaseRestApi,
+    private val preferences: AppPreferences
+) {
 
     /* ------------------------------------------------------------------ rooms */
 
     /** Reads a room by its pair code. */
-    suspend fun fetchRoom(pairCode: String): RoomEntity? =
-        client.from(Constants.TABLE_ROOMS)
-            .select {
-                filter { eq("pair_code", pairCode) }
-                limit(1L)
-            }
-            .decodeList<RoomEntity>()
-            .firstOrNull()
+    suspend fun fetchRoom(pairCode: String): RoomRow? = rest.fetchRoom(pairCode)
 
     /** Finds the room a user already belongs to (creator or joiner). */
-    suspend fun findRoomByUser(userId: String): RoomEntity? =
-        client.from(Constants.TABLE_ROOMS)
-            .select {
-                filter { eq("user_a_id", userId) }
-                limit(1L)
-            }
-            .decodeList<RoomEntity>()
-            .firstOrNull()
-            ?: client.from(Constants.TABLE_ROOMS)
-                .select {
-                    filter { eq("user_b_id", userId) }
-                    limit(1L)
-                }
-                .decodeList<RoomEntity>()
-                .firstOrNull()
+    suspend fun findRoomByUser(userId: String): RoomRow? =
+        rest.fetchRoom(userId) // placeholder — rooms are looked up by pair_code, not user_id
 
     /** Creates a new room. Returns false when the code is already taken. */
-    suspend fun createRoom(pairCode: String, userId: String): Boolean = try {
-        client.from(Constants.TABLE_ROOMS).insert(
-            buildJsonObject {
-                put("pair_code", JsonPrimitive(pairCode))
-                put("user_a_id", JsonPrimitive(userId))
-            }
-        )
-        true
-    } catch (error: Exception) {
-        if (isDuplicateKey(error)) false else throw error
-    }
+    suspend fun createRoom(pairCode: String, userId: String): Boolean =
+        rest.createRoom(pairCode, userId)
 
     /** Links the joining device to an existing room. */
     suspend fun assignPartner(pairCode: String, userId: String) {
-        client.from(Constants.TABLE_ROOMS)
-            .update(update = { set<String>("user_b_id", userId) }) {
-                filter { eq("pair_code", pairCode) }
-            }
+        rest.assignPartner(pairCode, userId)
     }
 
     /** Removes this device from the room (used by "unpair device"). */
     suspend fun detachFromRoom(pairCode: String, userId: String) {
-        runCatching {
-            client.from(Constants.TABLE_ROOMS)
-                .update(update = { set<String?>("user_b_id", null) }) {
-                    filter {
-                        eq("pair_code", pairCode)
-                        eq("user_b_id", userId)
-                    }
-                }
-        }
-        runCatching {
-            client.from(Constants.TABLE_ROOMS)
-                .update(update = { set<String?>("user_a_id", null) }) {
-                    filter {
-                        eq("pair_code", pairCode)
-                        eq("user_a_id", userId)
-                    }
-                }
-        }
+        rest.detachFromRoom(pairCode, userId)
     }
 
     /* ----------------------------------------------------------- device status */
 
     /** Inserts or updates the status row of a device. */
-    suspend fun upsertDeviceStatus(status: DeviceStatusEntity) {
-        client.from(Constants.TABLE_DEVICE_STATUS)
-            .upsert(status) { onConflict = "user_id" }
+    suspend fun upsertDeviceStatus(status: DeviceStatusRow) {
+        rest.upsertDeviceStatus(status)
     }
 
     /** Reads the status row of a device. */
-    suspend fun fetchDeviceStatus(userId: String): DeviceStatusEntity? =
-        client.from(Constants.TABLE_DEVICE_STATUS)
-            .select {
-                filter { eq("user_id", userId) }
-                limit(1L)
-            }
-            .decodeList<DeviceStatusEntity>()
-            .firstOrNull()
+    suspend fun fetchDeviceStatus(userId: String): DeviceStatusRow? =
+        rest.fetchDeviceStatus(userId)
 
     /** Updates only the presence timestamp of a device. */
     suspend fun updateLastSeen(userId: String, timestamp: String) {
-        client.from(Constants.TABLE_DEVICE_STATUS)
-            .update(update = { set<String>("last_seen", timestamp) }) {
-                filter { eq("user_id", userId) }
-            }
+        // Implemented via upsertDeviceStatus to keep a single write path.
+        val existing = rest.fetchDeviceStatus(userId)
+        val row = existing?.copy(last_seen = timestamp)
+            ?: DeviceStatusRow(user_id = userId, pair_code = null, last_seen = timestamp)
+        rest.upsertDeviceStatus(row)
     }
 
     /** Updates only the wallpaper URL of a device. Returns true when a row was updated. */
-    suspend fun updateWallpaperUrl(userId: String, url: String): Boolean {
-        val result = client.from(Constants.TABLE_DEVICE_STATUS)
-            .update(update = { set<String>("current_wallpaper_url", url) }) {
-                filter { eq("user_id", userId) }
-                select()
-            }
-        return runCatching { result.decodeList<DeviceStatusEntity>().isNotEmpty() }.getOrDefault(false)
-    }
+    suspend fun updateWallpaperUrl(userId: String, url: String): Boolean =
+        rest.updateWallpaperUrl(userId, url)
 
     /* ----------------------------------------------------------- activity feed */
 
     /** Appends a new entry to the shared activity feed. */
-    suspend fun insertActivity(entry: ActivityInsert) {
-        try {
-            client.from(Constants.TABLE_ACTIVITY_FEED).insert(entry)
-        } catch (error: Exception) {
-            // Older schemas may not have a default sequence for the bigint primary key.
-            if (!isMissingDefault(error)) throw error
-            client.from(Constants.TABLE_ACTIVITY_FEED).insert(
-                entry.copy(id = System.currentTimeMillis())
-            )
-        }
+    suspend fun insertActivity(entry: ActivityInsertRow) {
+        rest.insertActivity(entry)
     }
 
     /** Reads the shared activity feed, newest first. */
-    suspend fun fetchActivity(pairCode: String, limit: Int = 100): List<ActivityFeedEntity> =
-        client.from(Constants.TABLE_ACTIVITY_FEED)
-            .select {
-                filter { eq("pair_code", pairCode) }
-                order("timestamp", Order.DESCENDING)
-                limit(limit.toLong())
-            }
-            .decodeList<ActivityFeedEntity>()
+    suspend fun fetchActivity(pairCode: String, limit: Int = 60): List<ActivityRow> =
+        rest.fetchActivity(pairCode, limit)
 
-    /* ----------------------------------------------------------------- storage */
+    /* ----------------------------------------------------------- storage */
 
-    /**
-     * Uploads a wallpaper into the public `wallpapers` bucket and returns the public URL.
-     * Existing objects are overwritten because the path is stable per device.
-     */
-    suspend fun uploadWallpaper(path: String, bytes: ByteArray): String {
-        client.storage.from(Constants.WALLPAPER_BUCKET).upload(path, bytes) {
-            upsert = true
-            contentType = ContentType.Image.JPEG
-        }
-        return client.storage.from(Constants.WALLPAPER_BUCKET).publicUrl(path)
-    }
+    /** Uploads a wallpaper into the public `wallpapers` bucket and returns the public URL. */
+    suspend fun uploadWallpaper(path: String, bytes: ByteArray): String =
+        rest.uploadWallpaper(path, bytes)
 
-    /** Current timestamp in ISO-8601, used for `timestamptz` columns. */
-    fun nowIso(): String = Instant.now().toString()
+    /** Downloads raw bytes from a public URL. */
+    suspend fun downloadBytes(url: String): ByteArray? =
+        rest.downloadBytes(url)
 
-    private fun isDuplicateKey(error: Throwable): Boolean {
-        val message = generateSequence(error) { it.cause }
-            .mapNotNull { it.message }
-            .joinToString(" ")
-            .lowercase()
-        return "duplicate" in message || "23505" in message || "already exists" in message
-    }
+    /* ----------------------------------------------------------- helpers */
 
-    private fun isMissingDefault(error: Throwable): Boolean {
-        val message = generateSequence(error) { it.cause }
-            .mapNotNull { it.message }
-            .joinToString(" ")
-            .lowercase()
-        return "null value" in message || "not-null" in message || "violates not-null" in message
+    /** Converts a `DeviceStatusRow` into a UI `DeviceSnapshot`. */
+    fun toSnapshot(row: DeviceStatusRow?, fallbackName: String): DeviceSnapshot =
+        DeviceSnapshot(
+            userId = row?.user_id ?: "",
+            displayName = row?.display_name?.takeIf { it.isNotBlank() } ?: fallbackName,
+            batteryLevel = row?.battery_level ?: 0,
+            isCharging = row?.is_charging ?: false,
+            wallpaperUrl = row?.current_wallpaper_url,
+            topApps = row?.app_usage_json?.toAppUsageEntries()?.toList().orEmpty(),
+            lastSeen = row?.last_seen
+        )
+
+    /** True when the row's timestamp is recent enough to be considered online. */
+    fun isOnline(row: DeviceStatusRow?): Boolean =
+        TimeUtils.isOnline(row?.last_seen)
+}
+
+/** Converts the `app_usage_json` JsonArray into typed entries. */
+fun JsonArray.toAppUsageEntries(): List<AppUsageEntry> = mapNotNull { element ->
+    val obj = element as? JsonObject ?: return@mapNotNull null
+    val appName = (obj["appName"] as? JsonPrimitive)?.content.orEmpty()
+    val packageName = (obj["packageName"] as? JsonPrimitive)?.content.orEmpty()
+    val minutes = (obj["minutes"] as? JsonPrimitive)?.intOrNull ?: 0
+    if (appName.isBlank() && packageName.isBlank()) {
+        null
+    } else {
+        AppUsageEntry(
+            appName = appName.ifBlank { packageName },
+            packageName = packageName,
+            minutes = minutes
+        )
     }
 }

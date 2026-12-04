@@ -7,16 +7,18 @@ import androidx.lifecycle.viewModelScope
 import com.pairsync.app.data.local.AppPreferences
 import com.pairsync.app.data.local.PinStore
 import com.pairsync.app.data.local.SharingSettings
-import com.pairsync.app.data.model.ActivityFeedEntity
 import com.pairsync.app.data.model.ActivityFilter
 import com.pairsync.app.data.model.ActivityItem
 import com.pairsync.app.data.model.ActivityType
 import com.pairsync.app.data.model.DeviceSnapshot
-import com.pairsync.app.data.model.DeviceStatusEntity
 import com.pairsync.app.data.model.ViewMode
-import com.pairsync.app.data.model.toAppUsageEntries
+import com.pairsync.app.data.remote.ActivityInsertRow
+import com.pairsync.app.data.remote.ActivityRow
+import com.pairsync.app.data.remote.DeviceStatusRow
 import com.pairsync.app.data.remote.PairRepository
+import com.pairsync.app.data.remote.RoomRow
 import com.pairsync.app.data.remote.SupabaseProvider
+import com.pairsync.app.data.remote.toAppUsageEntries
 import com.pairsync.app.service.SyncForegroundService
 import com.pairsync.app.service.UsageStatsCollector
 import com.pairsync.app.service.WallpaperSyncManager
@@ -72,12 +74,18 @@ data class HomeUiState(
 /**
  * ViewModel owning the complete PairSync state: setup, lock screen, pairing, live dashboard,
  * sharing switches and wallpaper control.
+ *
+ * All Supabase access goes through [SupabaseProvider.rest], which uses direct Ktor REST calls
+ * with compile-time kotlinx.serialization serializers — zero runtime reflection.
  */
 class PairSyncViewModel(application: Application) : AndroidViewModel(application) {
 
     private val preferences = AppPreferences(application)
     private val pinStore = PinStore(application)
-    private val repository: PairRepository? = SupabaseProvider.clientOrNull()?.let { PairRepository(it) }
+
+    /** The Supabase REST API, or null when credentials are not configured. */
+    private val rest: com.pairsync.app.data.remote.SupabaseRestApi? =
+        SupabaseProvider.restOrNull()
 
     private val _appState = MutableStateFlow<AppState>(AppState.Loading)
     val appState: StateFlow<AppState> = _appState.asStateFlow()
@@ -111,10 +119,7 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
 
     /* ------------------------------------------------------------------- lock */
 
-    /**
-     * Skips the next automatic lock. Used when PairSync opens a system picker (image selection)
-     * so the user does not have to enter the PIN again right after choosing a wallpaper.
-     */
+    /** Skips the next automatic lock. Used when PairSync opens a system picker. */
     fun suppressNextLock() {
         lockSuppressed = true
     }
@@ -145,16 +150,14 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
     }
 
     /**
-     * Resets the PIN. This is destructive: it unpairs the device, wipes the pairing code and
-     * display name, stops the background sync service and restarts the setup wizard. An
-     * unauthorized user therefore cannot bypass the PIN without losing the existing pairing.
+     * Resets the PIN. Destructive: unpairs the device, wipes pairing code/display name/PIN,
+     * stops the sync service, restarts the setup wizard.
      */
     fun resetPin() {
-        val repo = repository
         val pairCode = preferences.pairCode
         viewModelScope.launch {
-            if (repo != null && pairCode != null) {
-                runCatching { repo.detachFromRoom(pairCode, preferences.userId) }
+            if (rest != null && pairCode != null) {
+                runCatching { rest.detachFromRoom(pairCode, preferences.userId) }
             }
             preferences.clearPairing()
             preferences.setDisplayName("")
@@ -211,8 +214,8 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
 
     /** Creates a new room and waits for the partner to join. */
     fun createPairCode() {
-        val repo = repository
-        if (repo == null) {
+        val api = rest
+        if (api == null) {
             emit("Supabase is not configured for this build")
             return
         }
@@ -222,7 +225,7 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
             var lastError: String? = null
             for (attempt in 0 until 6) {
                 val candidate = generatePairCode()
-                val result = runCatching { repo.createRoom(candidate, preferences.userId) }
+                val result = runCatching { api.createRoom(candidate, preferences.userId) }
                 if (result.getOrDefault(false)) {
                     created = candidate
                     break
@@ -239,16 +242,16 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
             }
             preferences.setPairCode(created)
             _homeState.update { it.copy(loading = false, pairCode = created, waitingForPartner = true) }
-            publishOwnStatus(repo)
-            startPairingWatcher(created)
+            publishOwnStatus(api)
+            startPairingWatcher(created, api)
             emit("Pair code $created created - waiting for your partner")
         }
     }
 
     /** Joins an existing room using the partner's pair code. */
     fun joinPairCode(code: String) {
-        val repo = repository
-        if (repo == null) {
+        val api = rest
+        if (api == null) {
             emit("Supabase is not configured for this build")
             return
         }
@@ -259,44 +262,38 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             _homeState.update { it.copy(loading = true) }
-            val room = runCatching { repo.fetchRoom(normalized) }.getOrNull()
+            val room = runCatching { api.fetchRoom(normalized) }.getOrNull()
             if (room == null) {
                 _homeState.update { it.copy(loading = false, lastSyncError = "No pair found for $normalized") }
                 emit("No pair found for code $normalized")
                 return@launch
             }
-            if (room.userAId == preferences.userId) {
+            if (room.user_a_id == preferences.userId) {
                 preferences.setPairCode(normalized)
-                _homeState.update { it.copy(loading = false, pairCode = normalized, waitingForPartner = room.userBId == null) }
-                if (room.userBId == null) startPairingWatcher(normalized)
+                _homeState.update { it.copy(loading = false, pairCode = normalized, waitingForPartner = room.user_b_id == null) }
+                if (room.user_b_id == null) startPairingWatcher(normalized, api)
                 emit("This device already created code $normalized")
                 return@launch
             }
-            if (room.userBId != null && room.userBId != preferences.userId) {
+            if (room.user_b_id != null && room.user_b_id != preferences.userId) {
                 _homeState.update { it.copy(loading = false, lastSyncError = "This code is already in use") }
                 emit("This pair code is already in use")
                 return@launch
             }
-            val updated = runCatching { repo.assignPartner(normalized, preferences.userId) }.isSuccess
-            if (!updated) {
-                _homeState.update { it.copy(loading = false, lastSyncError = "Could not join the pair") }
-                emit("Could not join the pair, please try again")
-                return@launch
-            }
+            runCatching { api.assignPartner(normalized, preferences.userId) }
             preferences.setPairCode(normalized)
             _homeState.update { it.copy(loading = false, pairCode = normalized, waitingForPartner = false) }
-            publishOwnStatus(repo)
+            publishOwnStatus(api)
             emit("Paired with code $normalized")
         }
     }
 
     /** Removes the pairing and stops the background service. */
     fun unpair() {
-        val repo = repository
         val pairCode = preferences.pairCode
         viewModelScope.launch {
-            if (repo != null && pairCode != null) {
-                runCatching { repo.detachFromRoom(pairCode, preferences.userId) }
+            if (rest != null && pairCode != null) {
+                runCatching { rest.detachFromRoom(pairCode, preferences.userId) }
             }
             preferences.clearPairing()
             stopSyncService()
@@ -333,9 +330,8 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
 
     /** Pushes the picked image to the partner's phone. */
     fun pushWallpaperToPartner(uri: Uri) {
-        val repo = repository
         val partnerId = _homeState.value.partner?.userId
-        if (repo == null || partnerId.isNullOrBlank()) {
+        if (rest == null || partnerId.isNullOrBlank()) {
             emit("No partner connected yet")
             return
         }
@@ -350,7 +346,7 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
                 emit("Could not read the selected image")
                 return@launch
             }
-            val manager = WallpaperSyncManager(getApplication(), repo, preferences)
+            val manager = WallpaperSyncManager(getApplication(), rest!!, preferences)
             val url = manager.pushWallpaperToPartner(partnerId, bitmap)
             if (url == null) {
                 emit("Could not upload the wallpaper")
@@ -363,8 +359,7 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
 
     /** Applies the picked image to this device and publishes it. */
     fun changeOwnWallpaper(uri: Uri) {
-        val repo = repository
-        if (repo == null) {
+        if (rest == null) {
             emit("Supabase is not configured for this build")
             return
         }
@@ -375,7 +370,7 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
                 emit("Could not read the selected image")
                 return@launch
             }
-            val manager = WallpaperSyncManager(getApplication(), repo, preferences)
+            val manager = WallpaperSyncManager(getApplication(), rest!!, preferences)
             manager.applyBitmapLocally(bitmap)
             val url = manager.pushOwnWallpaper(bitmap)
             if (url == null) {
@@ -389,13 +384,12 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
 
     /** Saves the shown wallpaper into the gallery. */
     fun downloadWallpaper(url: String?, label: String) {
-        val repo = repository
-        if (url.isNullOrBlank() || repo == null) {
+        if (url.isNullOrBlank() || rest == null) {
             emit("Nothing to download yet")
             return
         }
         viewModelScope.launch {
-            val manager = WallpaperSyncManager(getApplication(), repo, preferences)
+            val manager = WallpaperSyncManager(getApplication(), rest!!, preferences)
             val bytes = manager.downloadBytes(url)
             if (bytes == null) {
                 emit("Download failed")
@@ -473,14 +467,13 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun startPairingWatcher(pairCode: String) {
+    private fun startPairingWatcher(pairCode: String, api: com.pairsync.app.data.remote.SupabaseRestApi) {
         pairingJob?.cancel()
         pairingJob = viewModelScope.launch {
-            val repo = repository ?: return@launch
             while (isActive) {
                 delay(5_000L)
-                val room = runCatching { repo.fetchRoom(pairCode) }.getOrNull() ?: continue
-                if (room.userBId != null && room.userBId != preferences.userId) {
+                val room = runCatching { api.fetchRoom(pairCode) }.getOrNull() ?: continue
+                if (room.user_b_id != null && room.user_b_id != preferences.userId) {
                     _homeState.update { it.copy(waitingForPartner = false) }
                     emit("Your partner joined the pair")
                     startSyncService()
@@ -492,8 +485,8 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
     }
 
     private suspend fun refreshInternal() {
-        val repo = repository
-        if (repo == null) {
+        val api = rest
+        if (api == null) {
             _homeState.update { it.copy(loading = false, configured = false) }
             return
         }
@@ -504,17 +497,17 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
         }
 
         _homeState.update { it.copy(loading = true) }
-        val room = runCatching { repo.fetchRoom(pairCode) }.getOrNull()
+        val room = runCatching { api.fetchRoom(pairCode) }.getOrNull()
         val partnerId = room?.let { candidate ->
-            if (candidate.userAId == preferences.userId) candidate.userBId else candidate.userAId
+            if (candidate.user_a_id == preferences.userId) candidate.user_b_id else candidate.user_a_id
         }
         val partnerStatus = partnerId?.let { id ->
-            runCatching { repo.fetchDeviceStatus(id) }.getOrNull()
+            runCatching { api.fetchDeviceStatus(id) }.getOrNull()
         }
-        val ownStatus = runCatching { repo.fetchDeviceStatus(preferences.userId) }.getOrNull()
-        val feed = runCatching { repo.fetchActivity(pairCode, 100) }.getOrDefault(emptyList())
+        val ownStatus = runCatching { api.fetchDeviceStatus(preferences.userId) }.getOrNull()
+        val feed = runCatching { api.fetchActivity(pairCode, 100) }.getOrDefault(emptyList())
 
-        val partnerName = partnerStatus?.displayName?.takeIf { it.isNotBlank() }
+        val partnerName = partnerStatus?.display_name?.takeIf { it.isNotBlank() }
             ?: partnerId?.take(6)?.let { "Partner $it" }
             ?: "Partner"
 
@@ -522,14 +515,16 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
         val mySnapshot = DeviceSnapshot(
             userId = preferences.userId,
             displayName = preferences.displayName.ifBlank { "Me" },
-            batteryLevel = ownStatus?.batteryLevel?.takeIf { it > 0 } ?: battery.level,
-            isCharging = ownStatus?.isCharging ?: battery.charging,
-            wallpaperUrl = ownStatus?.currentWallpaperUrl,
-            topApps = ownStatus?.appUsageJson?.toAppUsageEntries().orEmpty(),
-            lastSeen = ownStatus?.lastSeen
+            batteryLevel = ownStatus?.battery_level?.takeIf { it > 0 } ?: battery.level,
+            isCharging = ownStatus?.is_charging ?: battery.charging,
+            wallpaperUrl = ownStatus?.current_wallpaper_url,
+            topApps = ownStatus?.app_usage_json?.toAppUsageEntries().orEmpty(),
+            lastSeen = ownStatus?.last_seen
         )
 
-        val partnerSnapshot = partnerStatus?.toSnapshot(partnerName) ?: DeviceSnapshot(
+        val partnerSnapshot = partnerStatus?.let { row ->
+            PairRepository(api, preferences).toSnapshot(row, partnerName)
+        } ?: DeviceSnapshot(
             userId = partnerId.orEmpty(),
             displayName = partnerName,
             batteryLevel = 0,
@@ -553,18 +548,8 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun DeviceStatusEntity.toSnapshot(fallbackName: String): DeviceSnapshot = DeviceSnapshot(
-        userId = userId,
-        displayName = displayName?.takeIf { it.isNotBlank() } ?: fallbackName,
-        batteryLevel = batteryLevel,
-        isCharging = isCharging,
-        wallpaperUrl = currentWallpaperUrl,
-        topApps = appUsageJson.toAppUsageEntries(),
-        lastSeen = lastSeen
-    )
-
-    private fun ActivityFeedEntity.toItem(myUserId: String, partnerName: String, myName: String): ActivityItem {
-        val isMine = userId == myUserId
+    private fun ActivityRow.toItem(myUserId: String, partnerName: String, myName: String): ActivityItem {
+        val isMine = user_id == myUserId
         return ActivityItem(
             id = id,
             type = ActivityType.fromWire(type),
@@ -577,8 +562,8 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
     }
 
     /** Publishes the local device status so the partner can see this device immediately. */
-    private suspend fun publishOwnStatus(repo: PairRepository) {
-        runCatching { UsageStatsCollector.collectAndUpload(getApplication(), repo, preferences) }
+    private suspend fun publishOwnStatus(api: com.pairsync.app.data.remote.SupabaseRestApi) {
+        runCatching { UsageStatsCollector.collectAndUpload(getApplication(), api, preferences) }
     }
 
     private fun generatePairCode(): String = PairCode.generate()

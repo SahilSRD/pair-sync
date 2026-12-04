@@ -5,56 +5,62 @@ import android.content.Context
 import android.os.BatteryManager
 import android.os.Build
 import com.pairsync.app.data.local.AppPreferences
-import com.pairsync.app.data.model.DeviceStatusEntity
-import com.pairsync.app.data.model.toAppUsageEntries
-import com.pairsync.app.data.model.toJsonArray
-import com.pairsync.app.data.remote.PairRepository
+import com.pairsync.app.data.model.AppUsageEntry
+import com.pairsync.app.data.remote.DeviceStatusRow
+import com.pairsync.app.data.remote.SupabaseRestApi
 import com.pairsync.app.util.Constants
+import com.pairsync.app.util.TimeUtils
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
 /**
  * Collects daily foreground app usage plus the current battery state and publishes it into the
- * `device_status` table.
+ * `device_status` table via [SupabaseRestApi].
  */
 object UsageStatsCollector {
 
     /** Collects the data and upserts the device status row. Returns true when it succeeded. */
     suspend fun collectAndUpload(
         context: Context,
-        repository: PairRepository,
+        api: SupabaseRestApi,
         preferences: AppPreferences
-    ): Boolean {
-        val pairCode = preferences.pairCode ?: return false
+    ): Boolean = withContext(Dispatchers.IO) {
+        val pairCode = preferences.pairCode ?: return@withContext false
 
         // Keep the values that are managed by other writers (wallpaper URL, usage when disabled).
-        val existing = runCatching { repository.fetchDeviceStatus(preferences.userId) }.getOrNull()
+        val existing = runCatching { api.fetchDeviceStatus(preferences.userId) }.getOrNull()
         val usage = if (preferences.isAppUsageSharingEnabled()) {
             collectTopApps(context)
         } else {
-            existing?.appUsageJson?.toAppUsageEntries().orEmpty()
+            existing?.app_usage_json?.toAppUsageEntries().orEmpty()
         }
         val battery = readBattery(context)
 
-        val status = DeviceStatusEntity(
-            userId = preferences.userId,
-            pairCode = pairCode,
-            displayName = preferences.displayName.ifBlank { existing?.displayName.orEmpty() },
-            currentWallpaperUrl = existing?.currentWallpaperUrl,
-            batteryLevel = battery.level,
-            isCharging = battery.charging,
-            appUsageJson = usage.toJsonArray(),
-            lastSeen = Instant.now().toString()
+        val status = DeviceStatusRow(
+            user_id = preferences.userId,
+            pair_code = pairCode,
+            display_name = preferences.displayName.ifBlank { existing?.display_name.orEmpty() },
+            current_wallpaper_url = existing?.current_wallpaper_url,
+            battery_level = battery.level,
+            is_charging = battery.charging,
+            app_usage_json = usage.toJsonArray(),
+            last_seen = Instant.now().toString()
         )
-        return runCatching {
-            repository.upsertDeviceStatus(status)
+        return@withContext runCatching {
+            api.upsertDeviceStatus(status)
             true
         }.getOrDefault(false)
     }
 
     /** Queries the usage stats manager and returns the top foreground apps of today. */
-    fun collectTopApps(context: Context): List<com.pairsync.app.data.model.AppUsageEntry> {
+    fun collectTopApps(context: Context): List<AppUsageEntry> {
         val usageManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
             ?: return emptyList()
 
@@ -78,7 +84,7 @@ object UsageStatsCollector {
 
         return aggregated
             .map { (packageName, foregroundMillis) ->
-                com.pairsync.app.data.model.AppUsageEntry(
+                AppUsageEntry(
                     appName = com.pairsync.app.util.ContactResolver.resolveAppName(context, packageName),
                     packageName = packageName,
                     minutes = (foregroundMillis / 60_000L).toInt().coerceAtLeast(0)
@@ -98,4 +104,34 @@ object UsageStatsCollector {
     }
 
     data class BatteryState(val level: Int, val charging: Boolean)
+
+    /** Converts a list of app usage entries into a JsonArray for storage. */
+    fun List<AppUsageEntry>.toJsonArray(): JsonArray = JsonArray(
+        map { entry ->
+            JsonObject(
+                mapOf(
+                    "appName" to JsonPrimitive(entry.appName),
+                    "packageName" to JsonPrimitive(entry.packageName),
+                    "minutes" to JsonPrimitive(entry.minutes)
+                )
+            )
+        }
+    )
+}
+
+/** Converts a JsonArray of usage entries into typed AppUsageEntry objects. */
+fun JsonArray.toAppUsageEntries(): List<com.pairsync.app.data.model.AppUsageEntry> = mapNotNull { element ->
+    val obj = element as? JsonObject ?: return@mapNotNull null
+    val appName = (obj["appName"] as? JsonPrimitive)?.content.orEmpty()
+    val packageName = (obj["packageName"] as? JsonPrimitive)?.content.orEmpty()
+    val minutes = (obj["minutes"] as? JsonPrimitive)?.intOrNull ?: 0
+    if (appName.isBlank() && packageName.isBlank()) {
+        null
+    } else {
+        com.pairsync.app.data.model.AppUsageEntry(
+            appName = appName.ifBlank { packageName },
+            packageName = packageName,
+            minutes = minutes
+        )
+    }
 }

@@ -1,0 +1,309 @@
+package com.pairsync.app.data.remote
+
+import android.content.Context
+import com.pairsync.app.BuildConfig
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.android.Android
+import io.ktor.client.request.*
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.*
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.*
+import kotlinx.serialization.KSerializer
+
+/**
+ * Direct Ktor REST client for Supabase PostgREST & Storage.
+ *
+ * Every call uses compile-time kotlinx.serialization serializers (`.serializer()`) instead of
+ * supabase-kt's runtime reflection (`typeOf<List<...>>()`), which resolves `kotlin.collections.List`
+ * to `java.util.List` on Android and crashes with `Unresolved class: interface java.util.List`.
+ */
+class SupabaseRestApi(private val context: Context) {
+
+    private val httpClient = HttpClient(Android)
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        isLenient = true
+    }
+
+    private val baseHost: String
+        get() = BuildConfig.SUPABASE_URL.trim().removeSuffix("/rest/v1").trimEnd('/')
+
+    private val restBase: String
+        get() = "$baseHost/rest/v1"
+
+    /** Decodes a JSON array response into a typed list without using ListSerializer (reflection). */
+    private fun <T> decodeJsonArray(text: String, serializer: KSerializer<T>): List<T> {
+        val element = json.decodeFromString(JsonElement.serializer(), text)
+        return if (element is JsonArray) {
+            element.map { json.decodeFromString(serializer, it.toString()) }
+        } else {
+            emptyList()
+        }
+    }
+
+    /* ------------------------------------------------------------------ rooms */
+
+    /** Creates a new room row via `POST /rooms`. */
+    suspend fun createRoom(pairCode: String, userId: String): Boolean = withContext(Dispatchers.IO) {
+        val body = json.encodeToString(RoomRow.serializer(),
+            RoomRow(pair_code = pairCode, user_a_id = userId, user_b_id = null))
+        val response = httpClient.post("$restBase/rooms") {
+            contentType(ContentType.Application.Json)
+            setBody(body)
+            header("apikey", BuildConfig.SUPABASE_ANON_KEY)
+            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            header("Prefer", "return=minimal")
+        }
+        when {
+            response.status.isSuccess() -> true
+            response.status == HttpStatusCode.Conflict -> false
+            else -> throw RuntimeException("createRoom failed: ${response.status}")
+        }
+    }
+
+    /** Reads a room by its pair code via `GET /rooms?pair_code=eq.X`. */
+    suspend fun fetchRoom(pairCode: String): RoomRow? = withContext(Dispatchers.IO) {
+        val url = "$restBase/rooms?pair_code=eq.$pairCode&select=*"
+        val response = httpClient.get(url) {
+            header("apikey", BuildConfig.SUPABASE_ANON_KEY)
+            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            header("Prefer", "return=representation")
+        }
+        when {
+            response.status.isSuccess() -> {
+                val list = decodeJsonArray(response.bodyAsText(), RoomRow.serializer())
+                list.firstOrNull()
+            }
+            else -> null
+        }
+    }
+
+    /** Links the joining device to an existing room via `PATCH /rooms?pair_code=eq.X`. */
+    suspend fun assignPartner(pairCode: String, userId: String) = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("user_b_id", JsonPrimitive(userId))
+        }
+        val response = httpClient.patch("$restBase/rooms?pair_code=eq.$pairCode") {
+            contentType(ContentType.Application.Json)
+            setBody(body)
+            header("apikey", BuildConfig.SUPABASE_ANON_KEY)
+            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+        }
+        if (!response.status.isSuccess()) {
+            throw RuntimeException("assignPartner failed: ${response.status}")
+        }
+    }
+
+    /** Removes this device from the room (used by "unpair device"). */
+    suspend fun detachFromRoom(pairCode: String, userId: String) = withContext(Dispatchers.IO) {
+        try {
+            httpClient.patch("$restBase/rooms?pair_code=eq.$pairCode&user_b_id=eq.$userId") {
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject { put("user_b_id", JsonNull) })
+                header("apikey", BuildConfig.SUPABASE_ANON_KEY)
+                header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            }
+        } catch (e: Exception) { /* ignore - best effort */ }
+        try {
+            httpClient.patch("$restBase/rooms?pair_code=eq.$pairCode&user_a_id=eq.$userId") {
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject { put("user_a_id", JsonNull) })
+                header("apikey", BuildConfig.SUPABASE_ANON_KEY)
+                header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            }
+        } catch (e: Exception) { /* ignore - best effort */ }
+    }
+
+    /* ----------------------------------------------------------- device status */
+
+    /** Upserts device status via `POST /device_status?on_conflict=user_id`. */
+    suspend fun upsertDeviceStatus(status: DeviceStatusRow) = withContext(Dispatchers.IO) {
+        val body = json.encodeToString(DeviceStatusRow.serializer(), status)
+        val response = httpClient.post("$restBase/device_status?on_conflict=user_id") {
+            contentType(ContentType.Application.Json)
+            setBody(body)
+            header("apikey", BuildConfig.SUPABASE_ANON_KEY)
+            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            header("Prefer", "resolution=merge-duplicates,return=minimal")
+        }
+        if (!response.status.isSuccess()) {
+            throw RuntimeException("upsertDeviceStatus failed: ${response.status}")
+        }
+    }
+
+    /** Fetches device status for a user via `GET /device_status?user_id=eq.X`. */
+    suspend fun fetchDeviceStatus(userId: String): DeviceStatusRow? = withContext(Dispatchers.IO) {
+        val url = "$restBase/device_status?user_id=eq.$userId&select=*"
+        val response = httpClient.get(url) {
+            header("apikey", BuildConfig.SUPABASE_ANON_KEY)
+            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+        }
+        when {
+            response.status.isSuccess() -> {
+                val list = decodeJsonArray(response.bodyAsText(), DeviceStatusRow.serializer())
+                list.firstOrNull()
+            }
+            else -> null
+        }
+    }
+
+    /** Updates only the wallpaper URL via `PATCH /device_status?user_id=eq.X`. */
+    suspend fun updateWallpaperUrl(userId: String, url: String): Boolean = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("current_wallpaper_url", JsonPrimitive(url))
+        }
+        val response = httpClient.patch("$restBase/device_status?user_id=eq.$userId") {
+            contentType(ContentType.Application.Json)
+            setBody(body)
+            header("apikey", BuildConfig.SUPABASE_ANON_KEY)
+            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            header("Prefer", "return=representation")
+        }
+        response.status.isSuccess()
+    }
+
+    /** Updates only the presence timestamp via `PATCH /device_status?user_id=eq.X`. */
+    suspend fun updateLastSeen(userId: String, timestamp: String): Boolean = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("last_seen", JsonPrimitive(timestamp))
+        }
+        val response = httpClient.patch("$restBase/device_status?user_id=eq.$userId") {
+            contentType(ContentType.Application.Json)
+            setBody(body)
+            header("apikey", BuildConfig.SUPABASE_ANON_KEY)
+            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+        }
+        response.status.isSuccess()
+    }
+
+    /* ----------------------------------------------------------- activity feed */
+
+    /** Inserts an activity feed entry via `POST /activity_feed`. */
+    suspend fun insertActivity(entry: ActivityInsertRow) = withContext(Dispatchers.IO) {
+        val body = json.encodeToString(ActivityInsertRow.serializer(), entry)
+        val response = httpClient.post("$restBase/activity_feed") {
+            contentType(ContentType.Application.Json)
+            setBody(body)
+            header("apikey", BuildConfig.SUPABASE_ANON_KEY)
+            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            header("Prefer", "return=minimal")
+        }
+        if (!response.status.isSuccess()) {
+            // Retry with explicit id if the default sequence is missing.
+            if (response.status == HttpStatusCode.InternalServerError) {
+                val retry = entry.copy(id = System.currentTimeMillis())
+                val retryBody = json.encodeToString(ActivityInsertRow.serializer(), retry)
+                val retryResponse = httpClient.post("$restBase/activity_feed") {
+                    contentType(ContentType.Application.Json)
+                    setBody(retryBody)
+                    header("apikey", BuildConfig.SUPABASE_ANON_KEY)
+                    header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+                    header("Prefer", "return=minimal")
+                }
+                if (!retryResponse.status.isSuccess()) {
+                    throw RuntimeException("insertActivity failed: ${retryResponse.status}")
+                }
+            } else {
+                throw RuntimeException("insertActivity failed: ${response.status}")
+            }
+        }
+    }
+
+    /** Fetches activity feed via `GET /activity_feed?pair_code=eq.X&order=timestamp.desc&limit=60`. */
+    suspend fun fetchActivity(pairCode: String, limit: Int = 60): List<ActivityRow> = withContext(Dispatchers.IO) {
+        val url = "$restBase/activity_feed?pair_code=eq.$pairCode" +
+            "&order=timestamp.desc&limit=$limit&select=*"
+        val response = httpClient.get(url) {
+            header("apikey", BuildConfig.SUPABASE_ANON_KEY)
+            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+        }
+        when {
+            response.status.isSuccess() -> decodeJsonArray(response.bodyAsText(), ActivityRow.serializer())
+            else -> emptyList()
+        }
+    }
+
+    /* ----------------------------------------------------------- storage */
+
+    /** Uploads a wallpaper via `POST /storage/v1/object/wallpapers/$fileName`. */
+    suspend fun uploadWallpaper(fileName: String, bytes: ByteArray): String = withContext(Dispatchers.IO) {
+        val url = "$baseHost/storage/v1/object/wallpapers/$fileName"
+        val response = httpClient.post(url) {
+            header("apikey", BuildConfig.SUPABASE_ANON_KEY)
+            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            header("x-upsert", "true")
+            contentType(ContentType.Image.JPEG)
+            setBody(bytes)
+        }
+        if (!response.status.isSuccess()) {
+            throw RuntimeException("uploadWallpaper failed: ${response.status}")
+        }
+        "$baseHost/storage/v1/object/public/wallpapers/$fileName"
+    }
+
+    /** Downloads raw bytes from a public URL. */
+    suspend fun downloadBytes(url: String): ByteArray? = withContext(Dispatchers.IO) {
+        try {
+            val response = httpClient.get(url)
+            if (response.status.isSuccess()) response.bodyAsText().toByteArray(Charsets.UTF_8) else null
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /* ----------------------------------------------------------- shutdown */
+
+    fun close() = httpClient.close()
+}
+
+/* ========================================================================
+   Serializable row models mirroring Supabase columns exactly.
+   ======================================================================== */
+
+@Serializable
+data class RoomRow(
+    @SerialName("pair_code") val pair_code: String,
+    @SerialName("user_a_id") val user_a_id: String?,
+    @SerialName("user_b_id") val user_b_id: String?
+)
+
+@Serializable
+data class DeviceStatusRow(
+    @SerialName("user_id") val user_id: String,
+    @SerialName("pair_code") val pair_code: String? = null,
+    @SerialName("display_name") val display_name: String? = null,
+    @SerialName("current_wallpaper_url") val current_wallpaper_url: String? = null,
+    @SerialName("battery_level") val battery_level: Int = 0,
+    @SerialName("is_charging") val is_charging: Boolean = false,
+    @SerialName("app_usage_json") val app_usage_json: JsonArray = JsonArray(emptyList()),
+    @SerialName("last_seen") val last_seen: String? = null
+)
+
+@Serializable
+data class ActivityInsertRow(
+    @SerialName("id") val id: Long? = null,
+    @SerialName("user_id") val user_id: String,
+    @SerialName("pair_code") val pair_code: String,
+    @SerialName("type") val type: String,
+    @SerialName("title") val title: String,
+    @SerialName("body") val body: String,
+    @SerialName("timestamp") val timestamp: String
+)
+
+@Serializable
+data class ActivityRow(
+    @SerialName("id") val id: Long,
+    @SerialName("user_id") val user_id: String,
+    @SerialName("pair_code") val pair_code: String?,
+    @SerialName("type") val type: String,
+    @SerialName("title") val title: String?,
+    @SerialName("body") val body: String?,
+    @SerialName("timestamp") val timestamp: String?
+)
