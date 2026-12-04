@@ -58,7 +58,7 @@ class SupabaseRestApi(private val context: Context) {
             contentType(ContentType.Application.Json)
             setBody(body)
             header("apikey", BuildConfig.SUPABASE_ANON_KEY)
-            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            // header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
             header("Prefer", "return=minimal")
         }
         when {
@@ -73,7 +73,7 @@ class SupabaseRestApi(private val context: Context) {
         val url = "$restBase/rooms?pair_code=eq.$pairCode&select=*"
         val response = httpClient.get(url) {
             header("apikey", BuildConfig.SUPABASE_ANON_KEY)
-            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            // header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
             header("Prefer", "return=representation")
         }
         when {
@@ -94,7 +94,7 @@ class SupabaseRestApi(private val context: Context) {
             contentType(ContentType.Application.Json)
             setBody(body)
             header("apikey", BuildConfig.SUPABASE_ANON_KEY)
-            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            // header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
         }
         if (!response.status.isSuccess()) {
             throw RuntimeException("assignPartner failed: ${response.status}")
@@ -108,7 +108,7 @@ class SupabaseRestApi(private val context: Context) {
                 contentType(ContentType.Application.Json)
                 setBody(buildJsonObject { put("user_b_id", JsonNull) })
                 header("apikey", BuildConfig.SUPABASE_ANON_KEY)
-                header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+                // header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
             }
         } catch (e: Exception) { /* ignore - best effort */ }
         try {
@@ -116,7 +116,7 @@ class SupabaseRestApi(private val context: Context) {
                 contentType(ContentType.Application.Json)
                 setBody(buildJsonObject { put("user_a_id", JsonNull) })
                 header("apikey", BuildConfig.SUPABASE_ANON_KEY)
-                header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+                // header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
             }
         } catch (e: Exception) { /* ignore - best effort */ }
     }
@@ -130,7 +130,7 @@ class SupabaseRestApi(private val context: Context) {
             contentType(ContentType.Application.Json)
             setBody(body)
             header("apikey", BuildConfig.SUPABASE_ANON_KEY)
-            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            // header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
             header("Prefer", "resolution=merge-duplicates,return=minimal")
         }
         if (!response.status.isSuccess()) {
@@ -143,7 +143,7 @@ class SupabaseRestApi(private val context: Context) {
         val url = "$restBase/device_status?user_id=eq.$userId&select=*"
         val response = httpClient.get(url) {
             header("apikey", BuildConfig.SUPABASE_ANON_KEY)
-            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            // header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
         }
         when {
             response.status.isSuccess() -> {
@@ -163,7 +163,7 @@ class SupabaseRestApi(private val context: Context) {
             contentType(ContentType.Application.Json)
             setBody(body)
             header("apikey", BuildConfig.SUPABASE_ANON_KEY)
-            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            // header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
             header("Prefer", "return=representation")
         }
         response.status.isSuccess()
@@ -178,7 +178,7 @@ class SupabaseRestApi(private val context: Context) {
             contentType(ContentType.Application.Json)
             setBody(body)
             header("apikey", BuildConfig.SUPABASE_ANON_KEY)
-            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            // header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
         }
         response.status.isSuccess()
     }
@@ -192,7 +192,7 @@ class SupabaseRestApi(private val context: Context) {
             contentType(ContentType.Application.Json)
             setBody(body)
             header("apikey", BuildConfig.SUPABASE_ANON_KEY)
-            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            // header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
             header("Prefer", "return=minimal")
         }
         if (!response.status.isSuccess()) {
@@ -204,7 +204,7 @@ class SupabaseRestApi(private val context: Context) {
                     contentType(ContentType.Application.Json)
                     setBody(retryBody)
                     header("apikey", BuildConfig.SUPABASE_ANON_KEY)
-                    header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+                    // header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
                     header("Prefer", "return=minimal")
                 }
                 if (!retryResponse.status.isSuccess()) {
@@ -222,7 +222,7 @@ class SupabaseRestApi(private val context: Context) {
             "&order=timestamp.desc&limit=$limit&select=*"
         val response = httpClient.get(url) {
             header("apikey", BuildConfig.SUPABASE_ANON_KEY)
-            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            // header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
         }
         when {
             response.status.isSuccess() -> decodeJsonArray(response.bodyAsText(), ActivityRow.serializer())
@@ -237,7 +237,7 @@ class SupabaseRestApi(private val context: Context) {
         val url = "$baseHost/storage/v1/object/wallpapers/$fileName"
         val response = httpClient.post(url) {
             header("apikey", BuildConfig.SUPABASE_ANON_KEY)
-            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            // header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
             header("x-upsert", "true")
             contentType(ContentType.Image.JPEG)
             setBody(bytes)
