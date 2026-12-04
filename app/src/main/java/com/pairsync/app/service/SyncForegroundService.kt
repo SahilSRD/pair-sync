@@ -170,13 +170,18 @@ class SyncForegroundService : Service() {
         UsageStatsCollector.collectAndUpload(this, rest, preferences)
     }
 
-    /** Fallback for environments where realtime replication is not enabled for the table. */
+    /** Polls the local device row for a wallpaper pushed by the partner. */
     private suspend fun pollRemoteWallpaper() {
         val rest = api ?: return
         val manager = wallpaperSync ?: return
-        val status = runCatching { rest.fetchDeviceStatus(preferences.userId) }.getOrNull() ?: return
-        // Apply partner's wallpaper if it differs from the last applied one.
-        runCatching { manager.applyRemoteWallpaperFromRow(status) }
+        if (!preferences.allowRemoteWallpaperControl) return
+
+        val myStatus = runCatching { rest.fetchDeviceStatus(preferences.userId) }.getOrNull() ?: return
+        val url = myStatus.current_wallpaper_url
+        if (url.isNullOrBlank()) return
+        if (url == preferences.lastAppliedWallpaperUrl) return
+
+        runCatching { manager.applyRemoteWallpaperFromRow(myStatus) }
     }
 
     private suspend fun applyRemoteWallpaper(url: String) {

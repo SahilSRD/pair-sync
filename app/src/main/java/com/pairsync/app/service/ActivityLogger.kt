@@ -79,4 +79,12 @@ object ActivityLogger {
 
     /** Helper for building a stable de-duplication key. */
     fun keyOf(vararg parts: String?): String = ImageCompressor.hash(parts.joinToString("|").toByteArray())
+
+    /**
+     * Marks a key as already handled so another collector (for example the SMS content observer)
+     * will not insert a duplicate entry for the same event.
+     */
+    fun markHandled(vararg parts: String?) {
+        rememberKey(keyOf(*parts))
+    }
 }

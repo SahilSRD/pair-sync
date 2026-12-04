@@ -48,6 +48,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +60,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,6 +71,7 @@ import com.pairsync.app.data.model.AppUsageEntry
 import com.pairsync.app.data.model.DeviceSnapshot
 import com.pairsync.app.data.model.ViewMode
 import com.pairsync.app.data.remote.ChatMessageRow
+import com.pairsync.app.service.InitialActivitySync
 import com.pairsync.app.ui.HomeUiState
 import com.pairsync.app.ui.components.ActivityFeedRow
 import com.pairsync.app.ui.components.SegmentedToggle
@@ -106,6 +109,7 @@ fun DashboardScreen(
     tab: DashboardTab,
     chatMessages: List<ChatMessageRow>,
     unreadChatCount: Int,
+    chatError: String?,
     myUserId: String,
     onTabChange: (DashboardTab) -> Unit,
     onViewModeChange: (ViewMode) -> Unit,
@@ -115,6 +119,7 @@ fun DashboardScreen(
     onCreatePairCode: () -> Unit,
     onJoinPairCode: (String) -> Unit,
     onSendMessage: (String) -> Unit,
+    onDismissChatError: () -> Unit,
     onFilterChange: (ActivityFilter) -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier
@@ -123,6 +128,14 @@ fun DashboardScreen(
     val viewMode = state.viewMode
     val shownDevice = if (viewMode == ViewMode.PARTNER) partner else state.me
     val partnerOnline = partner?.isOnline == true
+    val context = LocalContext.current
+
+    // Push recent calls/texts on first open so the partner sees existing history immediately.
+    LaunchedEffect(state.pairCode) {
+        if (!state.pairCode.isNullOrBlank()) {
+            InitialActivitySync.sync(context.applicationContext)
+        }
+    }
 
     Column(
         modifier = modifier
@@ -159,6 +172,8 @@ fun DashboardScreen(
                     messages = chatMessages,
                     myUserId = myUserId,
                     pairCode = state.pairCode,
+                    errorMessage = chatError,
+                    onDismissError = onDismissChatError,
                     onSendMessage = onSendMessage
                 )
 

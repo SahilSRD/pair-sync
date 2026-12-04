@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,6 +71,8 @@ fun ChatScreen(
     messages: List<ChatMessageRow>,
     myUserId: String,
     pairCode: String?,
+    errorMessage: String?,
+    onDismissError: () -> Unit,
     onSendMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -88,6 +91,10 @@ fun ChatScreen(
             .fillMaxSize()
             .imePadding()
     ) {
+        if (!errorMessage.isNullOrBlank()) {
+            ChatErrorBanner(message = errorMessage, onDismiss = onDismissError)
+        }
+
         if (messages.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -143,7 +150,7 @@ fun ChatScreen(
             ) {
                 items(
                     items = messages,
-                    key = { it.id }
+                    key = { it.id ?: it.created_at ?: it.message }
                 ) { message ->
                     ChatBubble(
                         message = message,
@@ -224,6 +231,32 @@ fun ChatScreen(
                     modifier = Modifier.size(20.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ChatErrorBanner(message: String, onDismiss: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.errorContainer)
+            .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+            modifier = Modifier.weight(1f)
+        )
+        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "Dismiss",
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }

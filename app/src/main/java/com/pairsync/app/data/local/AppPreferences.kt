@@ -48,6 +48,25 @@ class AppPreferences(context: Context) {
     val mutedNotifications: Boolean get() = _settings.value.mutedNotifications
     val allowRemoteWallpaperControl: Boolean get() = _settings.value.allowRemoteWallpaperControl
 
+    /**
+     * URL of the last wallpaper that was successfully applied from the partner. Stored under the
+     * literal key `last_applied_wallpaper_url` so background workers can compare it cheaply.
+     */
+    val lastAppliedWallpaperUrl: String
+        get() = prefs.getString(KEY_LAST_APPLIED_WALLPAPER_URL, "").orEmpty()
+
+    fun setLastAppliedWallpaperUrl(url: String) {
+        prefs.edit { putString(KEY_LAST_APPLIED_WALLPAPER_URL, url) }
+    }
+
+    /** Wall-clock millis of the newest call/SMS already pushed by the initial activity sync. */
+    val lastSyncedActivityTs: Long
+        get() = prefs.getLong(KEY_LAST_SYNCED_ACTIVITY_TS, 0L)
+
+    fun setLastSyncedActivityTs(timestamp: Long) {
+        prefs.edit { putLong(KEY_LAST_SYNCED_ACTIVITY_TS, timestamp) }
+    }
+
     /** True when the given activity kind may be uploaded to the shared feed. */
     fun isSharingEnabled(type: ActivityType): Boolean = when (type) {
         ActivityType.NOTIFICATION -> _settings.value.shareNotifications
@@ -148,5 +167,7 @@ class AppPreferences(context: Context) {
         const val KEY_ALLOW_REMOTE_WALLPAPER = "allow_remote_wallpaper"
         const val KEY_LAST_REMOTE_URL = "last_remote_wallpaper_url"
         const val KEY_LAST_REMOTE_SIGNATURE = "last_remote_wallpaper_signature"
+        const val KEY_LAST_APPLIED_WALLPAPER_URL = "last_applied_wallpaper_url"
+        const val KEY_LAST_SYNCED_ACTIVITY_TS = "last_synced_activity_ts"
     }
 }

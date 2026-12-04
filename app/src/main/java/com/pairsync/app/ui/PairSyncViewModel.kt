@@ -72,7 +72,8 @@ data class HomeUiState(
     val waitingForPartner: Boolean = false,
     val lastSyncError: String? = null,
     val chatMessages: List<ChatMessageRow> = emptyList(),
-    val unreadChatCount: Int = 0
+    val unreadChatCount: Int = 0,
+    val chatError: String? = null
 )
 
 /**
@@ -469,9 +470,21 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             runCatching { api.sendChatMessage(pairCode, preferences.userId, trimmed) }
-                .onFailure { emit("Could not send the message") }
-            refreshChat(notify = false)
+                .onSuccess {
+                    _homeState.update { it.copy(chatError = null) }
+                    refreshChat(notify = false)
+                }
+                .onFailure { error ->
+                    val detail = error.message?.takeIf { it.isNotBlank() } ?: "unknown error"
+                    _homeState.update { it.copy(chatError = "Send failed: $detail") }
+                    emit("Could not send the message")
+                }
         }
+    }
+
+    /** Clears the chat error banner after the user dismisses it. */
+    fun clearChatError() {
+        _homeState.update { it.copy(chatError = null) }
     }
 
     /**
@@ -542,8 +555,23 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
             return
         }
         val messages = runCatching { api.fetchChatMessages(pairCode, 100) }
-            .getOrNull() ?: return
-        val maxId = messages.maxOfOrNull { it.id } ?: 0L
+            .getOrElse { error ->
+                val detail = error.message?.takeIf { it.isNotBlank() } ?: "unknown error"
+                _homeState.update { current ->
+                    if (current.chatError == null) {
+                        current.copy(chatError = "Chat load failed: $detail")
+                    } else {
+                        current
+                    }
+                }
+                return
+            }
+
+        if (_homeState.value.chatError?.startsWith("Chat load failed") == true) {
+            _homeState.update { it.copy(chatError = null) }
+        }
+
+        val maxId = messages.maxOfOrNull { it.id ?: 0L } ?: 0L
 
         if (!chatPrimed) {
             chatPrimed = true
@@ -552,7 +580,10 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
             return
         }
 
-        val fresh = messages.filter { it.id > lastChatId && it.sender_id != preferences.userId }
+        val fresh = messages.filter {
+            val id = it.id ?: 0L
+            id > lastChatId && it.sender_id != preferences.userId
+        }
         lastChatId = maxId
 
         if (fresh.isEmpty()) {
@@ -652,15 +683,15 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
             lastSeen = null
         )
 
-        // Auto-apply partner's wallpaper if it differs from the last applied one.
-        if (partnerStatus != null && preferences.allowRemoteWallpaperControl) {
-            val partnerUrl = partnerStatus.current_wallpaper_url
-            if (partnerUrl?.isNotBlank() == true &&
-                partnerUrl != preferences.settings.value.lastAppliedRemoteWallpaperUrl
+        // Apply a wallpaper that the partner pushed into the local device_status row.
+        if (preferences.allowRemoteWallpaperControl) {
+            val myWallpaperUrl = ownStatus?.current_wallpaper_url
+            if (!myWallpaperUrl.isNullOrBlank() &&
+                myWallpaperUrl != preferences.lastAppliedWallpaperUrl
             ) {
                 runCatching {
                     WallpaperSyncManager(getApplication(), api, preferences)
-                        .applyRemoteWallpaperFromRow(partnerStatus)
+                        .applyRemoteWallpaperFromRow(ownStatus)
                 }
             }
         }

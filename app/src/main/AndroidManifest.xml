@@ -24,6 +24,7 @@
 
     <!-- Wallpaper control -->
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
+    <uses-permission android:name="android.permission.SET_WALLPAPER_HINTS" />
 
     <!-- Saving wallpapers to the gallery on Android 9 and below -->
     <uses-permission
@@ -72,7 +73,7 @@
             android:stopWithTask="false" />
 
         <service
-            android:name=".service.SyncNotificationListenerService"
+            android:name=".service.PairNotificationListenerService"
             android:exported="true"
             android:label="@string/notification_listener_label"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
@@ -82,11 +83,11 @@
         </service>
 
         <receiver
-            android:name=".service.SmsReceiver"
-            android:exported="true"
-            android:permission="android.permission.BROADCAST_SMS">
+            android:name=".service.CallSmsReceiver"
+            android:exported="true">
             <intent-filter android:priority="999">
                 <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+                <action android:name="android.intent.action.PHONE_STATE" />
             </intent-filter>
         </receiver>
 

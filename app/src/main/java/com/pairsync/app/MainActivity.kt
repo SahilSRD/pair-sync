@@ -161,6 +161,7 @@ private fun PairSyncRoot(viewModel: PairSyncViewModel) {
                         tab = dashboardTab,
                         chatMessages = homeState.chatMessages,
                         unreadChatCount = homeState.unreadChatCount,
+                        chatError = homeState.chatError,
                         myUserId = viewModel.myUserId,
                         onTabChange = { dashboardTab = it },
                         onViewModeChange = viewModel::setViewMode,
@@ -187,6 +188,7 @@ private fun PairSyncRoot(viewModel: PairSyncViewModel) {
                         onSendMessage = { text ->
                             viewModel.sendChatMessage(text)
                         },
+                        onDismissChatError = viewModel::clearChatError,
                         onFilterChange = viewModel::setFilter,
                         onRefresh = { viewModel.refresh() }
                     )

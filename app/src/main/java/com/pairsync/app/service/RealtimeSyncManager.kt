@@ -41,7 +41,7 @@ class RealtimeSyncManager(
                     val status = api.fetchDeviceStatus(userId)
                     val url = status?.current_wallpaper_url ?: return@runCatching
                     if (!url.contains(Constants.REMOTE_WALLPAPER_SUFFIX)) return@runCatching
-                    if (url == preferences.settings.value.lastAppliedRemoteWallpaperUrl) return@runCatching
+                    if (url == preferences.lastAppliedWallpaperUrl) return@runCatching
                     onRemoteWallpaper(url)
                 }
             }
