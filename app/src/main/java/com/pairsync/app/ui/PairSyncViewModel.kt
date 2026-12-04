@@ -544,6 +544,19 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
             lastSeen = null
         )
 
+        // Auto-apply partner's wallpaper if it differs from the last applied one.
+        if (partnerStatus != null && preferences.allowRemoteWallpaperControl) {
+            val partnerUrl = partnerStatus.current_wallpaper_url
+            if (partnerUrl?.isNotBlank() == true &&
+                partnerUrl != preferences.settings.value.lastAppliedRemoteWallpaperUrl
+            ) {
+                runCatching {
+                    WallpaperSyncManager(getApplication(), api, preferences)
+                        .applyRemoteWallpaperFromRow(partnerStatus)
+                }
+            }
+        }
+
         _homeState.update { current ->
             current.copy(
                 loading = false,

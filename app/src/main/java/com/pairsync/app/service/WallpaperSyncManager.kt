@@ -5,6 +5,7 @@ import android.app.WallpaperManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
 import com.pairsync.app.data.local.AppPreferences
 import com.pairsync.app.data.remote.DeviceStatusRow
 import com.pairsync.app.data.remote.SupabaseRestApi
@@ -12,9 +13,6 @@ import com.pairsync.app.util.Constants
 import com.pairsync.app.util.ImageCompressor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.time.Instant
 
 /**
@@ -56,11 +54,31 @@ class WallpaperSyncManager(
     }
 
     /**
-     * Downloads a wallpaper URL and applies it to the home and lock screen.
+     * Applies a remote wallpaper URL to this device's home and lock screen.
      */
     suspend fun applyRemoteWallpaper(url: String): Boolean = withContext(Dispatchers.IO) {
         if (!preferences.allowRemoteWallpaperControl) return@withContext false
         if (url.isBlank()) return@withContext false
+        if (url == preferences.settings.value.lastAppliedRemoteWallpaperUrl) return@withContext false
+
+        val bytes = api.downloadBytes(url) ?: return@withContext false
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@withContext false
+        val applied = applyBitmapLocally(bitmap)
+
+        if (applied) {
+            preferences.setLastAppliedRemoteWallpaper(url, ImageCompressor.signature(bitmap))
+        }
+        applied
+    }
+
+    /**
+     * Applies a remote wallpaper from a [DeviceStatusRow] if it differs from the last applied URL.
+     * Used by the 5-second sync loop and the foreground service background loop.
+     */
+    suspend fun applyRemoteWallpaperFromRow(row: DeviceStatusRow?): Boolean = withContext(Dispatchers.IO) {
+        val url = row?.current_wallpaper_url ?: return@withContext false
+        if (url.isBlank()) return@withContext false
+        if (!preferences.allowRemoteWallpaperControl) return@withContext false
         if (url == preferences.settings.value.lastAppliedRemoteWallpaperUrl) return@withContext false
 
         val bytes = api.downloadBytes(url) ?: return@withContext false
@@ -120,7 +138,18 @@ class WallpaperSyncManager(
 
     /** Applies a bitmap directly to the home and lock screen of this device. */
     fun applyBitmapLocally(bitmap: Bitmap): Boolean = runCatching {
-        WallpaperManager.getInstance(context).setBitmap(bitmap)
+        val wm = WallpaperManager.getInstance(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                wm.setBitmap(bitmap, null, true, WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK)
+            } catch (_: Exception) {
+                // Fallback for OEM skins (like ColorOS) that restrict FLAG_LOCK.
+                wm.setBitmap(bitmap)
+            }
+        } else {
+            wm.setBitmap(bitmap)
+        }
+        true
     }.isSuccess
 
     /** Downloads the raw bytes of an image URL via the REST API client. */

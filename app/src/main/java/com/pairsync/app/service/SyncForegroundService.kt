@@ -175,10 +175,8 @@ class SyncForegroundService : Service() {
         val rest = api ?: return
         val manager = wallpaperSync ?: return
         val status = runCatching { rest.fetchDeviceStatus(preferences.userId) }.getOrNull() ?: return
-        val url = status.current_wallpaper_url ?: return
-        if (!url.contains(Constants.REMOTE_WALLPAPER_SUFFIX)) return
-        if (url == preferences.settings.value.lastAppliedRemoteWallpaperUrl) return
-        manager.applyRemoteWallpaper(url)
+        // Apply partner's wallpaper if it differs from the last applied one.
+        runCatching { manager.applyRemoteWallpaperFromRow(status) }
     }
 
     private suspend fun applyRemoteWallpaper(url: String) {
