@@ -330,13 +330,18 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
 
     /** Pushes the picked image to the partner's phone. */
     fun pushWallpaperToPartner(uri: Uri) {
-        val partnerId = _homeState.value.partner?.userId
-        if (rest == null || partnerId.isNullOrBlank()) {
+        val api = rest
+        if (api == null) {
             emit("No partner connected yet")
             return
         }
         if (!preferences.allowRemoteWallpaperControl) {
             emit("Remote wallpaper control is disabled")
+            return
+        }
+        val partnerId = _homeState.value.partner?.userId
+        if (partnerId.isNullOrBlank()) {
+            emit("No partner connected yet — ask them to join with your pair code")
             return
         }
         viewModelScope.launch {
@@ -346,7 +351,7 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
                 emit("Could not read the selected image")
                 return@launch
             }
-            val manager = WallpaperSyncManager(getApplication(), rest!!, preferences)
+            val manager = WallpaperSyncManager(getApplication(), api, preferences)
             val url = manager.pushWallpaperToPartner(partnerId, bitmap)
             if (url == null) {
                 emit("Could not upload the wallpaper")
@@ -462,7 +467,7 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
         pollJob = viewModelScope.launch {
             while (isActive) {
                 refreshInternal()
-                delay(Constants.PARTNER_POLL_INTERVAL_MS)
+                delay(5_000L)
             }
         }
     }
@@ -497,15 +502,20 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
         }
 
         _homeState.update { it.copy(loading = true) }
+
+        // Fetch room to check pairing state (user_b_id / user_a_id updates when partner joins)
         val room = runCatching { api.fetchRoom(pairCode) }.getOrNull()
-        val partnerId = room?.let { candidate ->
-            if (candidate.user_a_id == preferences.userId) candidate.user_b_id else candidate.user_a_id
-        }
-        val partnerStatus = partnerId?.let { id ->
-            runCatching { api.fetchDeviceStatus(id) }.getOrNull()
-        }
+
+        // Fetch partner status directly by pair_code — doesn't depend on rooms.user_b_id,
+        // so the creator's phone sees the partner as soon as they upload their first status.
+        val partnerStatus = runCatching { api.fetchPartnerStatus(pairCode, preferences.userId) }.getOrNull()
         val ownStatus = runCatching { api.fetchDeviceStatus(preferences.userId) }.getOrNull()
         val feed = runCatching { api.fetchActivity(pairCode, 100) }.getOrDefault(emptyList())
+
+        val partnerId = partnerStatus?.user_id
+            ?: room?.let { candidate ->
+                if (candidate.user_a_id == preferences.userId) candidate.user_b_id else candidate.user_a_id
+            }
 
         val partnerName = partnerStatus?.display_name?.takeIf { it.isNotBlank() }
             ?: partnerId?.take(6)?.let { "Partner $it" }
@@ -543,7 +553,8 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
                 partner = partnerSnapshot,
                 me = mySnapshot,
                 activity = feed.map { entry -> entry.toItem(preferences.userId, partnerName, preferences.displayName) },
-                lastSyncError = null
+                lastSyncError = null,
+                waitingForPartner = room != null && partnerStatus == null
             )
         }
     }

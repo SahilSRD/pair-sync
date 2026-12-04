@@ -12,7 +12,7 @@ object Constants {
     /* Sync cadence */
     const val USAGE_SYNC_INTERVAL_MS = 15L * 60L * 1000L
     const val WALLPAPER_SYNC_INTERVAL_MS = 30L * 60L * 1000L
-    const val PARTNER_POLL_INTERVAL_MS = 20L * 1000L
+    const val PARTNER_POLL_INTERVAL_MS = 5L * 1000L
     const val REMOTE_WALLPAPER_POLL_MS = 60L * 1000L
 
     /* Wallpaper processing */
