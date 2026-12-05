@@ -12,7 +12,6 @@ import com.pairsync.app.data.model.ActivityItem
 import com.pairsync.app.data.model.ActivityType
 import com.pairsync.app.data.model.DeviceSnapshot
 import com.pairsync.app.data.model.ViewMode
-import com.pairsync.app.data.remote.ActivityInsertRow
 import com.pairsync.app.data.remote.ActivityRow
 import com.pairsync.app.data.remote.ChatMessageRow
 import com.pairsync.app.data.remote.DeviceStatusRow
@@ -649,7 +648,9 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
         // so the creator's phone sees the partner as soon as they upload their first status.
         val partnerStatus = runCatching { api.fetchPartnerStatus(pairCode, preferences.userId) }.getOrNull()
         val ownStatus = runCatching { api.fetchDeviceStatus(preferences.userId) }.getOrNull()
-        val feed = runCatching { api.fetchActivity(pairCode, 100) }.getOrDefault(emptyList())
+        val feedResult = runCatching { api.fetchActivity(pairCode, 100) }
+        val feedRows = feedResult.getOrNull()
+        val feedError = feedResult.exceptionOrNull()?.message
 
         val partnerId = partnerStatus?.user_id
             ?: room?.let { candidate ->
@@ -704,8 +705,10 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
                 pairCode = pairCode,
                 partner = partnerSnapshot,
                 me = mySnapshot,
-                activity = feed.map { entry -> entry.toItem(preferences.userId, partnerName, preferences.displayName) },
-                lastSyncError = null,
+                activity = feedRows?.map { entry ->
+                    entry.toItem(preferences.userId, partnerName, preferences.displayName)
+                } ?: current.activity,
+                lastSyncError = feedError?.let { "Activity sync failed: $it" },
                 waitingForPartner = room != null && partnerStatus == null
             )
         }

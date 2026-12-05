@@ -49,6 +49,15 @@ class AppPreferences(context: Context) {
     val allowRemoteWallpaperControl: Boolean get() = _settings.value.allowRemoteWallpaperControl
 
     /**
+     * Raw sharing switches read straight from SharedPreferences with a `true` default, so
+     * background services (notification listener, call/SMS receiver, foreground service) always
+     * see the same values as the UI even when their [SharingSettings] snapshot is stale.
+     */
+    val shareNotifications: Boolean get() = prefs.getBoolean(KEY_SHARE_NOTIFICATIONS, true)
+    val shareCalls: Boolean get() = prefs.getBoolean(KEY_SHARE_CALLS, true)
+    val shareSms: Boolean get() = prefs.getBoolean(KEY_SHARE_SMS, true)
+
+    /**
      * URL of the last wallpaper that was successfully applied from the partner. Stored under the
      * literal key `last_applied_wallpaper_url` so background workers can compare it cheaply.
      */
@@ -69,9 +78,9 @@ class AppPreferences(context: Context) {
 
     /** True when the given activity kind may be uploaded to the shared feed. */
     fun isSharingEnabled(type: ActivityType): Boolean = when (type) {
-        ActivityType.NOTIFICATION -> _settings.value.shareNotifications
-        ActivityType.CALL -> _settings.value.shareCalls
-        ActivityType.SMS -> _settings.value.shareSms
+        ActivityType.NOTIFICATION -> shareNotifications
+        ActivityType.CALL -> shareCalls
+        ActivityType.SMS -> shareSms
     }
 
     /** True when app usage statistics may be uploaded. */

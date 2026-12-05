@@ -15,7 +15,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import java.time.Instant
 import java.util.Collections
 
 /**
@@ -67,7 +66,6 @@ class CallSmsReceiver : BroadcastReceiver() {
 
         val api = SupabaseProvider.restOrNull() ?: return
         val myUserId = preferences.userId
-        val now = Instant.now().toString()
 
         grouped.forEach { (address, bodyBuilder) ->
             val body = bodyBuilder.toString().trim()
@@ -80,13 +78,11 @@ class CallSmsReceiver : BroadcastReceiver() {
             runCatching {
                 api.insertActivity(
                     ActivityInsertRow(
-                        id = null,
                         user_id = myUserId,
                         pair_code = pairCode,
                         type = ActivityType.SMS.wire,
                         title = sender,
-                        body = body,
-                        timestamp = now
+                        body = body
                     )
                 )
             }
@@ -116,13 +112,11 @@ class CallSmsReceiver : BroadcastReceiver() {
         runCatching {
             api.insertActivity(
                 ActivityInsertRow(
-                    id = null,
                     user_id = preferences.userId,
                     pair_code = pairCode,
                     type = ActivityType.CALL.wire,
                     title = who,
-                    body = body,
-                    timestamp = Instant.now().toString()
+                    body = body
                 )
             )
         }

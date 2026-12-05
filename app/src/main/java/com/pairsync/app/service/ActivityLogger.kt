@@ -10,7 +10,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import java.time.Instant
 import java.util.Collections
 
 /**
@@ -48,13 +47,11 @@ object ActivityLogger {
             runCatching {
                 api.insertActivity(
                     ActivityInsertRow(
-                        id = null,
                         user_id = preferences.userId,
                         pair_code = pairCode,
                         type = type.wire,
                         title = title.trim(),
-                        body = body.trim(),
-                        timestamp = Instant.now().toString()
+                        body = body.trim()
                     )
                 )
             }

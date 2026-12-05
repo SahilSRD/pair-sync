@@ -14,7 +14,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import java.time.Instant
 
 /**
  * Captures notifications from other apps and publishes them into the shared activity feed.
@@ -68,13 +67,11 @@ open class PairNotificationListenerService : NotificationListenerService() {
             runCatching {
                 api.insertActivity(
                     ActivityInsertRow(
-                        id = null,
                         user_id = myUserId,
                         pair_code = pairCode,
                         type = ActivityType.NOTIFICATION.wire,
                         title = headline.trim(),
-                        body = body.trim(),
-                        timestamp = Instant.now().toString()
+                        body = body.trim()
                     )
                 )
             }

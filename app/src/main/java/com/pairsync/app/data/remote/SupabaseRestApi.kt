@@ -210,41 +210,36 @@ class SupabaseRestApi(private val context: Context) {
             contentType(ContentType.Application.Json)
             setBody(body)
             header("apikey", BuildConfig.SUPABASE_ANON_KEY)
-            // header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
+            header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
             header("Prefer", "return=minimal")
         }
         if (!response.status.isSuccess()) {
-            // Retry with explicit id if the default sequence is missing.
-            if (response.status == HttpStatusCode.InternalServerError) {
-                val retry = entry.copy(id = System.currentTimeMillis())
-                val retryBody = json.encodeToString(ActivityInsertRow.serializer(), retry)
-                val retryResponse = httpClient.post("$restBase/activity_feed") {
-                    contentType(ContentType.Application.Json)
-                    setBody(retryBody)
-                    header("apikey", BuildConfig.SUPABASE_ANON_KEY)
-                    // header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
-                    header("Prefer", "return=minimal")
-                }
-                if (!retryResponse.status.isSuccess()) {
-                    throw RuntimeException("insertActivity failed: ${retryResponse.status}")
-                }
-            } else {
-                throw RuntimeException("insertActivity failed: ${response.status}")
-            }
+            val detail = runCatching { response.bodyAsText() }.getOrDefault("")
+            throw RuntimeException(
+                "insertActivity failed: ${response.status}" +
+                    if (detail.isBlank()) "" else " - ${detail.take(300)}"
+            )
         }
     }
 
-    /** Fetches activity feed via `GET /activity_feed?pair_code=eq.X&order=timestamp.desc&limit=60`. */
+    /** Fetches activity feed via `GET /activity_feed?pair_code=eq.X&order=timestamp.desc`. */
     suspend fun fetchActivity(pairCode: String, limit: Int = 60): List<ActivityRow> = withContext(Dispatchers.IO) {
         val url = "$restBase/activity_feed?pair_code=eq.$pairCode" +
-            "&order=timestamp.desc&limit=$limit&select=*"
+            "&order=timestamp.desc.nullslast&limit=$limit" +
+            "&select=id,user_id,pair_code,type,title,body,timestamp"
         val response = httpClient.get(url) {
             header("apikey", BuildConfig.SUPABASE_ANON_KEY)
             header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
         }
         when {
             response.status.isSuccess() -> decodeJsonArray(response.bodyAsText(), ActivityRow.serializer())
-            else -> emptyList()
+            else -> {
+                val detail = runCatching { response.bodyAsText() }.getOrDefault("")
+                throw RuntimeException(
+                    "fetchActivity failed: ${response.status}" +
+                        if (detail.isBlank()) "" else " - ${detail.take(300)}"
+                )
+            }
         }
     }
 
@@ -356,13 +351,11 @@ data class DeviceStatusRow(
 
 @Serializable
 data class ActivityInsertRow(
-    @SerialName("id") val id: Long? = null,
     @SerialName("user_id") val user_id: String,
     @SerialName("pair_code") val pair_code: String,
     @SerialName("type") val type: String,
     @SerialName("title") val title: String,
-    @SerialName("body") val body: String,
-    @SerialName("timestamp") val timestamp: String
+    @SerialName("body") val body: String
 )
 
 @Serializable
