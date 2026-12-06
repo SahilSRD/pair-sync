@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -21,6 +23,35 @@ fun resolveSecret(name: String): String {
 fun String.escapeForBuildConfig(): String =
     replace("\\", "\\\\").replace("\"", "\\\"")
 
+/**
+ * Release signing material. Values are read from the environment first, then from Gradle
+ * properties, then from the git-ignored `keystore.properties` file so a developer can build a
+ * signed release locally without ever committing the key.
+ */
+val keystoreProperties = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
+}
+
+fun resolveSigningValue(gradleName: String, envName: String): String {
+    val fromEnv = System.getenv(envName)
+    if (!fromEnv.isNullOrBlank()) return fromEnv.trim()
+    val fromProperty = providers.gradleProperty(gradleName).orNull
+    if (!fromProperty.isNullOrBlank()) return fromProperty.trim()
+    return keystoreProperties.getProperty(gradleName).orEmpty().trim()
+}
+
+val releaseStoreFile = resolveSigningValue("RELEASE_STORE_FILE", "RELEASE_STORE_FILE")
+val releaseStorePassword = resolveSigningValue("RELEASE_STORE_PASSWORD", "RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = resolveSigningValue("RELEASE_KEY_ALIAS", "RELEASE_KEY_ALIAS")
+val releaseKeyPassword = resolveSigningValue("RELEASE_KEY_PASSWORD", "RELEASE_KEY_PASSWORD")
+val hasReleaseSigning = releaseStoreFile.isNotBlank() &&
+    releaseStorePassword.isNotBlank() &&
+    releaseKeyAlias.isNotBlank() &&
+    releaseKeyPassword.isNotBlank()
+
 android {
     namespace = "com.pairsync.app"
     compileSdk = 35
@@ -29,8 +60,8 @@ android {
         applicationId = "com.pairsync.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.0.10"
+        versionCode = 11
+        versionName = "1.0.11"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -40,6 +71,20 @@ android {
 
         buildConfigField("String", "SUPABASE_URL", "\"${supabaseUrl.escapeForBuildConfig()}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${supabaseAnonKey.escapeForBuildConfig()}\"")
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStoreFile)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                // Keep v1 (JAR) signing enabled so MT Manager and older installers accept the APK.
+                enableV1Signing = true
+                enableV2Signing = true
+            }
+        }
     }
 
     buildTypes {
@@ -55,6 +100,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
