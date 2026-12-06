@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
@@ -72,6 +74,30 @@ object PermissionUtils {
     /** True when PairSync may read images from the shared storage. */
     fun hasMediaImagesAccess(context: Context): Boolean = mediaImagesPermissions().all {
         ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+    }
+
+    /**
+     * True when PairSync may read all files. Only meaningful on Android 11+ where the live
+     * wallpaper of some launchers is hidden behind the all-files access gate; older releases do
+     * not need it.
+     */
+    fun hasAllFilesAccess(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return true
+        return runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
+    }
+
+    /**
+     * System screen where all-files access is granted. [Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION]
+     * jumps straight to the PairSync toggle on Android 11+; the generic screen is the fallback.
+     */
+    fun allFilesAccessIntent(context: Context): Intent {
+        val packageUri = Uri.parse("package:${context.packageName}")
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, packageUri)
+        } else {
+            appInfoIntent(context)
+        }
+        return intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
     /** True when the app is allowed to run without battery optimisation restrictions. */

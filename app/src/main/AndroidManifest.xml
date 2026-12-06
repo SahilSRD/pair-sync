@@ -28,6 +28,10 @@
 
     <!-- Reading the live wallpaper / photos so it can be shared with the partner -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <!-- Some Android 11+ builds only expose the live wallpaper through all-files access. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />

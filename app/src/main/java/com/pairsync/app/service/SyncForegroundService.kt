@@ -51,12 +51,15 @@ class SyncForegroundService : Service() {
         NotificationHelper.ensureChannels(this)
         promoteToForeground()
 
+        // Registered before the Supabase check so a wallpaper change is still observed when the
+        // remote client is created lazily later on.
+        registerWallpaperReceiver()
+
         val rest = SupabaseProvider.restOrNull() ?: return
         api = rest
         wallpaperSync = WallpaperSyncManager(this, rest, preferences)
 
         registerObservers()
-        registerWallpaperReceiver()
         realtimeSync = RealtimeSyncManager(preferences) { url -> applyRemoteWallpaper(url) }
             .also { it.start() }
         startLoops()
@@ -162,9 +165,11 @@ class SyncForegroundService : Service() {
 
     /** Uploads the live wallpaper of this device when it changed. */
     private suspend fun syncOwnWallpaper() {
-        val rest = api ?: return
-        val manager = wallpaperSync ?: return
         val pairCode = preferences.pairCode?.takeIf { it.isNotBlank() } ?: return
+        val manager = wallpaperSync ?: run {
+            val rest = api ?: SupabaseProvider.restOrNull() ?: return
+            WallpaperSyncManager(this, rest, preferences).also { wallpaperSync = it }
+        }
         runCatching {
             manager.syncOwnCurrentWallpaperIfChanged(this, preferences.userId, pairCode)
         }

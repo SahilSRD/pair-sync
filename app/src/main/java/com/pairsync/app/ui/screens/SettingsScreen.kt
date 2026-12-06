@@ -232,6 +232,14 @@ fun SettingsScreen(
                             onAction = { permissionLauncher.launch(PermissionUtils.mediaImagesPermissions()) }
                         ),
                         PermissionEntry(
+                            title = "All Files Access (Wallpaper Sync)",
+                            description = "Required on Android 11+ to read the live wallpaper",
+                            granted = PermissionUtils.hasAllFilesAccess(),
+                            onAction = {
+                                runCatching { context.startActivity(PermissionUtils.allFilesAccessIntent(context)) }
+                            }
+                        ),
+                        PermissionEntry(
                             title = "Ignore battery optimisations",
                             description = "Keeps the sync service alive",
                             granted = PermissionUtils.isIgnoringBatteryOptimizations(context),

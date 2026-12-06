@@ -402,7 +402,10 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    /** Applies the picked image to this device and publishes it. */
+    /**
+     * Applies the picked image to this device first and then publishes exactly the same JPEG, so
+     * "Set My Wallpaper" also updates the partner's view of this phone on every Android version.
+     */
     fun changeOwnWallpaper(uri: Uri) {
         if (rest == null) {
             emit("Supabase is not configured for this build")
@@ -410,19 +413,28 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             val bitmap = withContext(Dispatchers.IO) {
-                ImageCompressor.decodeUri(getApplication(), uri)
+                ImageCompressor.decodeUri(getApplication(), uri, maxDimension = 2400)
             } ?: run {
                 emit("Could not read the selected image")
                 return@launch
             }
             val manager = WallpaperSyncManager(getApplication(), rest!!, preferences)
-            manager.applyBitmapLocally(bitmap)
-            val url = manager.pushOwnWallpaper(bitmap)
-            if (url == null) {
-                emit("Could not upload the wallpaper")
-            } else {
-                emit("Your wallpaper was updated")
-                refreshInternal()
+            val result = runCatching { manager.setOwnWallpaperAndPublish(bitmap) }.getOrNull()
+            if (result == null) {
+                emit("Could not set or upload the wallpaper")
+                return@launch
+            }
+            when {
+                result.url == null && !result.appliedLocally ->
+                    emit("Could not set or upload the wallpaper")
+                result.url == null ->
+                    emit("Wallpaper applied locally, but the upload failed")
+                !result.appliedLocally ->
+                    emit("Wallpaper uploaded, but this device refused to apply it")
+                else -> {
+                    emit("Your wallpaper was updated")
+                    refreshInternal()
+                }
             }
         }
     }
