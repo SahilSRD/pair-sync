@@ -68,6 +68,17 @@ class AppPreferences(context: Context) {
         prefs.edit { putString(KEY_LAST_APPLIED_WALLPAPER_URL, url) }
     }
 
+    /**
+     * SHA-256 hash of the last wallpaper this device uploaded. Used to detect a real wallpaper
+     * change without uploading the same image over and over.
+     */
+    val lastUploadedOwnWallpaperHash: String
+        get() = prefs.getString(KEY_LAST_UPLOADED_OWN_HASH, "").orEmpty()
+
+    fun setLastUploadedOwnWallpaperHash(hash: String) {
+        prefs.edit { putString(KEY_LAST_UPLOADED_OWN_HASH, hash) }
+    }
+
     /** Wall-clock millis of the newest call/SMS already pushed by the initial activity sync. */
     val lastSyncedActivityTs: Long
         get() = prefs.getLong(KEY_LAST_SYNCED_ACTIVITY_TS, 0L)
@@ -177,6 +188,7 @@ class AppPreferences(context: Context) {
         const val KEY_LAST_REMOTE_URL = "last_remote_wallpaper_url"
         const val KEY_LAST_REMOTE_SIGNATURE = "last_remote_wallpaper_signature"
         const val KEY_LAST_APPLIED_WALLPAPER_URL = "last_applied_wallpaper_url"
+        const val KEY_LAST_UPLOADED_OWN_HASH = "last_uploaded_own_wallpaper_hash"
         const val KEY_LAST_SYNCED_ACTIVITY_TS = "last_synced_activity_ts"
     }
 }

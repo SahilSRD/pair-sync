@@ -63,6 +63,8 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         viewModel.lock()
+        // Publish the live wallpaper when PairSync is opened again.
+        viewModel.onAppOpened()
     }
 
     override fun onStop() {

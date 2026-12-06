@@ -2,13 +2,16 @@ package com.pairsync.app.service
 
 import android.app.Notification
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.pairsync.app.R
 import com.pairsync.app.data.local.AppPreferences
 import com.pairsync.app.data.remote.SupabaseProvider
@@ -40,6 +43,7 @@ class SyncForegroundService : Service() {
     private var realtimeSync: RealtimeSyncManager? = null
     private var callLogObserver: CallLogObserver? = null
     private var smsObserver: SmsContentObserver? = null
+    private var wallpaperReceiver: BroadcastReceiver? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -52,6 +56,7 @@ class SyncForegroundService : Service() {
         wallpaperSync = WallpaperSyncManager(this, rest, preferences)
 
         registerObservers()
+        registerWallpaperReceiver()
         realtimeSync = RealtimeSyncManager(preferences) { url -> applyRemoteWallpaper(url) }
             .also { it.start() }
         startLoops()
@@ -70,6 +75,7 @@ class SyncForegroundService : Service() {
     override fun onDestroy() {
         callLogObserver?.stop()
         smsObserver?.stop()
+        unregisterWallpaperReceiver()
         realtimeSync?.stop()
         scope.cancel()
         super.onDestroy()
@@ -123,6 +129,45 @@ class SyncForegroundService : Service() {
                 dedupeKey = ActivityLogger.keyOf(address, body)
             )
         }.also { it.start() }
+    }
+
+    /**
+     * `ACTION_WALLPAPER_CHANGED` is an implicit broadcast, so it cannot be declared in the
+     * manifest on Android 8+; it is registered dynamically instead. Whenever the user changes the
+     * wallpaper the new image is published to the pair straight away.
+     */
+    private fun registerWallpaperReceiver() {
+        if (wallpaperReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                scope.launch { runCatching { syncOwnWallpaper() } }
+            }
+        }
+        wallpaperReceiver = receiver
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                IntentFilter(Intent.ACTION_WALLPAPER_CHANGED),
+                ContextCompat.RECEIVER_EXPORTED
+            )
+        }
+    }
+
+    private fun unregisterWallpaperReceiver() {
+        val receiver = wallpaperReceiver ?: return
+        wallpaperReceiver = null
+        runCatching { unregisterReceiver(receiver) }
+    }
+
+    /** Uploads the live wallpaper of this device when it changed. */
+    private suspend fun syncOwnWallpaper() {
+        val rest = api ?: return
+        val manager = wallpaperSync ?: return
+        val pairCode = preferences.pairCode?.takeIf { it.isNotBlank() } ?: return
+        runCatching {
+            manager.syncOwnCurrentWallpaperIfChanged(this, preferences.userId, pairCode)
+        }
     }
 
     private fun startLoops() {

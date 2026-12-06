@@ -33,31 +33,72 @@ class WallpaperSyncManager(
 ) {
 
     private val applyMutex: Mutex get() = APPLY_MUTEX
+    private val uploadMutex: Mutex get() = UPLOAD_MUTEX
 
     /**
      * Reads the current system wallpaper, compresses it and publishes it to Supabase Storage.
      * Returns true when a new wallpaper was uploaded.
+     *
+     * The live wallpaper sync is hash based: the same image is never uploaded twice.
      */
     suspend fun captureAndUploadOwnWallpaper(): Boolean = withContext(Dispatchers.IO) {
         val pairCode = preferences.pairCode ?: return@withContext false
+        syncOwnCurrentWallpaperIfChanged(context, preferences.userId, pairCode)
+    }
+
+    /**
+     * Uploads the wallpaper currently shown on this device whenever it actually changed.
+     *
+     * The current wallpaper is read through [WallpaperManager.getDrawable] (guarded, protected
+     * wallpapers throw a [SecurityException]), scaled down to 1080x2400 and hashed. When the hash
+     * differs from `last_uploaded_own_wallpaper_hash` the JPEG is uploaded to
+     * `wallpapers/<userId>_<timestamp>.jpg` and the own `device_status.current_wallpaper_url` is
+     * patched, so the partner sees the live wallpaper straight away.
+     */
+    suspend fun syncOwnCurrentWallpaperIfChanged(
+        context: Context,
+        userId: String,
+        pairCode: String
+    ): Boolean = uploadMutex.withLock {
+        if (userId.isBlank() || pairCode.isBlank()) return@withLock false
+
         val wallpaperManager = WallpaperManager.getInstance(context)
         // Reading the current wallpaper is guarded: protected wallpapers (privacy mode of some
-        // launchers) throw a SecurityException, in that case the sync is simply skipped.
+        // launchers) throw a SecurityException, in that case the sync is simply skipped and
+        // Supabase keeps the previous wallpaper.
         @SuppressLint("MissingPermission")
-        val drawable = runCatching { wallpaperManager.drawable }.getOrNull() ?: return@withContext false
-        val bitmap = ImageCompressor.drawableToBitmap(drawable) ?: return@withContext false
+        val drawable = try {
+            wallpaperManager.drawable
+        } catch (error: SecurityException) {
+            null
+        } catch (error: Throwable) {
+            null
+        } ?: return@withLock false
 
-        // Do not re-upload a wallpaper that was just applied from the partner, otherwise both
-        // devices would keep pushing the same image back and forth.
-        val signature = ImageCompressor.signature(bitmap)
-        if (signature == preferences.settings.value.lastAppliedRemoteSignature) {
-            return@withContext false
-        }
+        val source = ImageCompressor.drawableToBitmap(drawable, MAX_OWN_WALLPAPER_DIMENSION)
+            ?: return@withLock false
+        val bitmap = scaleToFit(source, MAX_OWN_WALLPAPER_WIDTH, MAX_OWN_WALLPAPER_HEIGHT)
 
-        val bytes = ImageCompressor.compressToJpeg(bitmap) ?: return@withContext false
-        val path = "${preferences.userId}${Constants.OWN_WALLPAPER_SUFFIX}"
-        val baseUrl = api.uploadWallpaper(path, bytes)
+        val bytes = ImageCompressor.compressToJpeg(
+            bitmap,
+            maxWidth = MAX_OWN_WALLPAPER_WIDTH,
+            baseQuality = OWN_WALLPAPER_QUALITY,
+            maxBytes = MAX_OWN_WALLPAPER_BYTES
+        ) ?: return@withLock false
+
+        val hash = ImageCompressor.hash(bytes)
+        if (hash == preferences.lastUploadedOwnWallpaperHash) return@withLock false
+
+        val fileName = "${userId}_${System.currentTimeMillis()}.jpg"
+        val baseUrl = api.uploadWallpaper(fileName, bytes)
         val url = "$baseUrl?t=${System.currentTimeMillis()}"
+
+        // Persist before patching Supabase: the 5 second own-row poll would otherwise pick the
+        // freshly uploaded URL up and re-apply (and re-toast) the very same wallpaper.
+        preferences.setLastUploadedOwnWallpaperHash(hash)
+        preferences.setLastAppliedWallpaperUrl(url)
+        preferences.setLastAppliedRemoteWallpaper(url, ImageCompressor.signature(bitmap))
+
         publishOwnWallpaperUrl(url, pairCode)
         true
     }
@@ -182,6 +223,19 @@ class WallpaperSyncManager(
     suspend fun downloadBytes(url: String): ByteArray? =
         api.downloadBytes(url)
 
+    /** Scales a bitmap so it fits into [maxWidth] x [maxHeight] without upscaling. */
+    private fun scaleToFit(source: Bitmap, maxWidth: Int, maxHeight: Int): Bitmap {
+        if (source.width <= maxWidth && source.height <= maxHeight) return source
+        val ratio = minOf(
+            maxWidth.toFloat() / source.width.toFloat(),
+            maxHeight.toFloat() / source.height.toFloat()
+        )
+        val width = (source.width * ratio).toInt().coerceAtLeast(1)
+        val height = (source.height * ratio).toInt().coerceAtLeast(1)
+        return runCatching { Bitmap.createScaledBitmap(source, width, height, true) }
+            .getOrDefault(source)
+    }
+
     /** Decodes a JPEG/PNG byte array capped at [MAX_WALLPAPER_WIDTH] x [MAX_WALLPAPER_HEIGHT]. */
     private fun decodeDownsampled(bytes: ByteArray): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -233,10 +287,16 @@ class WallpaperSyncManager(
 
     private companion object {
         val APPLY_MUTEX = Mutex()
+        val UPLOAD_MUTEX = Mutex()
         const val MAX_WALLPAPER_WIDTH = 1440
         const val MAX_WALLPAPER_HEIGHT = 3200
         const val MAX_PUSH_WIDTH = 1280
         const val PUSH_QUALITY = 85
         const val MAX_PUSH_BYTES = 3 * 1024 * 1024
+        const val MAX_OWN_WALLPAPER_WIDTH = 1080
+        const val MAX_OWN_WALLPAPER_HEIGHT = 2400
+        const val MAX_OWN_WALLPAPER_DIMENSION = 2400
+        const val OWN_WALLPAPER_QUALITY = 80
+        const val MAX_OWN_WALLPAPER_BYTES = 4 * 1024 * 1024
     }
 }

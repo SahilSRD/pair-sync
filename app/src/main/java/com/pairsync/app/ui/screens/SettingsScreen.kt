@@ -225,6 +225,13 @@ fun SettingsScreen(
                             onAction = { permissionLauncher.launch(PermissionUtils.ACTIVITY_RUNTIME_PERMISSIONS) }
                         ),
                         PermissionEntry(
+                            title = "Photos & storage",
+                            description = "Lets PairSync read and publish your live wallpaper",
+                            granted = PermissionUtils.hasMediaImagesAccess(context),
+                            actionLabel = "Grant",
+                            onAction = { permissionLauncher.launch(PermissionUtils.mediaImagesPermissions()) }
+                        ),
+                        PermissionEntry(
                             title = "Ignore battery optimisations",
                             description = "Keeps the sync service alive",
                             granted = PermissionUtils.isIgnoringBatteryOptimizations(context),

@@ -58,6 +58,22 @@ object PermissionUtils {
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) ==
             PackageManager.PERMISSION_GRANTED
 
+    /**
+     * Runtime permissions needed to read images (the live wallpaper) on this Android version:
+     * `READ_MEDIA_IMAGES` on Android 13+ and `READ_EXTERNAL_STORAGE` up to Android 12.
+     */
+    fun mediaImagesPermissions(): Array<String> =
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+        } else {
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+
+    /** True when PairSync may read images from the shared storage. */
+    fun hasMediaImagesAccess(context: Context): Boolean = mediaImagesPermissions().all {
+        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+    }
+
     /** True when the app is allowed to run without battery optimisation restrictions. */
     fun isIgnoringBatteryOptimizations(context: Context): Boolean {
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false

@@ -343,7 +343,29 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
 
     /** Forces a refresh of the dashboard. */
     fun refresh() {
-        viewModelScope.launch { refreshInternal() }
+        viewModelScope.launch {
+            refreshInternal()
+            // A manual refresh also publishes a changed live wallpaper right away.
+            syncOwnWallpaperNow()
+        }
+    }
+
+    /**
+     * Called when PairSync becomes visible again. Publishes the live wallpaper when the user
+     * changed it while the app was in the background.
+     */
+    fun onAppOpened() {
+        viewModelScope.launch { syncOwnWallpaperNow() }
+    }
+
+    /** Uploads the current wallpaper when it differs from the last uploaded one. */
+    private suspend fun syncOwnWallpaperNow() {
+        val api = rest ?: return
+        val pairCode = preferences.pairCode?.takeIf { it.isNotBlank() } ?: return
+        runCatching {
+            WallpaperSyncManager(getApplication(), api, preferences)
+                .syncOwnCurrentWallpaperIfChanged(getApplication(), preferences.userId, pairCode)
+        }
     }
 
     /** Pushes the picked image to the partner's phone. */
