@@ -590,7 +590,7 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
             _homeState.update { it.copy(chatMessages = emptyList(), unreadChatCount = 0) }
             return
         }
-        val messages = runCatching { api.fetchChatMessages(pairCode, 100) }
+        val messages = runCatching { api.fetchChatMessages(pairCode, 1000) }
             .getOrElse { error ->
                 val detail = error.message?.takeIf { it.isNotBlank() } ?: "unknown error"
                 _homeState.update { current ->
@@ -685,7 +685,7 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
         // so the creator's phone sees the partner as soon as they upload their first status.
         val partnerStatus = runCatching { api.fetchPartnerStatus(pairCode, preferences.userId) }.getOrNull()
         val ownStatus = runCatching { api.fetchDeviceStatus(preferences.userId) }.getOrNull()
-        val feedResult = runCatching { api.fetchActivity(pairCode, 100) }
+        val feedResult = runCatching { api.fetchActivity(pairCode, 150) }
         val feedRows = feedResult.getOrNull()
         val feedError = feedResult.exceptionOrNull()?.message
 

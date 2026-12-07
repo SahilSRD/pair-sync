@@ -10,6 +10,8 @@ import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.*
 import io.ktor.http.content.ByteArrayContent
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.SerialName
@@ -222,25 +224,46 @@ class SupabaseRestApi(private val context: Context) {
         }
     }
 
-    /** Fetches activity feed via `GET /activity_feed?pair_code=eq.X&order=timestamp.desc`. */
-    suspend fun fetchActivity(pairCode: String, limit: Int = 60): List<ActivityRow> = withContext(Dispatchers.IO) {
-        val url = "$restBase/activity_feed?pair_code=eq.$pairCode" +
+    /**
+     * Fetches the activity feed. The newest [limit] rows are loaded, plus a dedicated recent
+     * window of calls and SMS, so a flood of notifications can never push call/text history out
+     * of the Calls/SMS filter pills.
+     */
+    suspend fun fetchActivity(pairCode: String, limit: Int = 150): List<ActivityRow> =
+        withContext(Dispatchers.IO) {
+            coroutineScope {
+                val latest = async { fetchActivityRows(pairCode, type = null, limit = limit) }
+                val calls = async { fetchActivityRows(pairCode, type = "call", limit = 80) }
+                val messages = async { fetchActivityRows(pairCode, type = "sms", limit = 80) }
+
+                val combined = latest.await() + calls.await() + messages.await()
+                combined.distinctBy { it.id }
+                    .sortedByDescending { it.timestamp.orEmpty() }
+            }
+        }
+
+    /** Fetches one activity page, optionally restricted to a single `type`. */
+    private suspend fun fetchActivityRows(
+        pairCode: String,
+        type: String?,
+        limit: Int
+    ): List<ActivityRow> {
+        val typeFilter = if (type.isNullOrBlank()) "" else "&type=eq.$type"
+        val url = "$restBase/activity_feed?pair_code=eq.$pairCode$typeFilter" +
             "&order=timestamp.desc.nullslast&limit=$limit" +
             "&select=id,user_id,pair_code,type,title,body,timestamp"
         val response = httpClient.get(url) {
             header("apikey", BuildConfig.SUPABASE_ANON_KEY)
             header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
         }
-        when {
-            response.status.isSuccess() -> decodeJsonArray(response.bodyAsText(), ActivityRow.serializer())
-            else -> {
-                val detail = runCatching { response.bodyAsText() }.getOrDefault("")
-                throw RuntimeException(
-                    "fetchActivity failed: ${response.status}" +
-                        if (detail.isBlank()) "" else " - ${detail.take(300)}"
-                )
-            }
+        if (response.status.isSuccess()) {
+            return decodeJsonArray(response.bodyAsText(), ActivityRow.serializer())
         }
+        val detail = runCatching { response.bodyAsText() }.getOrDefault("")
+        throw RuntimeException(
+            "fetchActivity failed: ${response.status}" +
+                if (detail.isBlank()) "" else " - ${detail.take(300)}"
+        )
     }
 
     /* ----------------------------------------------------------- storage */
@@ -303,16 +326,18 @@ class SupabaseRestApi(private val context: Context) {
     }
 
     /** Fetches chat messages via `GET /rest/v1/chat_messages?pair_code=eq.X&order=created_at.asc&limit=100`. */
-    suspend fun fetchChatMessages(pairCode: String, limit: Int = 100): List<ChatMessageRow> =
+    suspend fun fetchChatMessages(pairCode: String, limit: Int = 1000): List<ChatMessageRow> =
         withContext(Dispatchers.IO) {
+            // Newest first so the database's 1,000-message rolling window is respected, then
+            // reversed for chronological rendering in the chat.
             val url =
-                "$restBase/chat_messages?pair_code=eq.$pairCode&order=created_at.asc&limit=$limit&select=*"
+                "$restBase/chat_messages?pair_code=eq.$pairCode&order=id.desc&limit=$limit&select=*"
             val response = httpClient.get(url) {
                 header("apikey", BuildConfig.SUPABASE_ANON_KEY)
                 header("Authorization", "Bearer ${BuildConfig.SUPABASE_ANON_KEY}")
             }
             if (response.status.isSuccess()) {
-                decodeJsonArray(response.bodyAsText(), ChatMessageRow.serializer())
+                decodeJsonArray(response.bodyAsText(), ChatMessageRow.serializer()).reversed()
             } else {
                 throw RuntimeException(
                     "chat fetch failed (${response.status.value}): " +

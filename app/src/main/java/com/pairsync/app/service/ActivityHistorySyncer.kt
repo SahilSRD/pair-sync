@@ -3,11 +3,16 @@ package com.pairsync.app.service
 import android.content.Context
 import android.provider.CallLog
 import android.provider.Telephony
+import android.util.Log
 import com.pairsync.app.data.local.AppPreferences
 import com.pairsync.app.data.model.ActivityType
+import com.pairsync.app.data.remote.ActivityInsertRow
+import com.pairsync.app.data.remote.SupabaseProvider
 import com.pairsync.app.util.ContactResolver
 import com.pairsync.app.util.PermissionUtils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -26,13 +31,22 @@ object ActivityHistorySyncer {
 
     private const val INITIAL_ROWS = 10
 
-    /** Reconciles both providers. Safe to call concurrently; the provider queries are cheap. */
+    /** Serialises reconciliation passes so the 15s loop, receiver and observers never race. */
+    private val syncMutex = Mutex()
+
+    /** Reconciles both providers. Safe to call concurrently; passes are serialised. */
     suspend fun sync(context: Context): Unit = withContext(Dispatchers.IO) {
-        val appContext = context.applicationContext
+        syncMutex.withLock { syncLocked(context.applicationContext) }
+    }
+
+    /** Alias used by the telephony receiver after the dialer finished writing the call row. */
+    suspend fun syncNow(context: Context) = sync(context)
+
+    private suspend fun syncLocked(appContext: Context) {
         val preferences = AppPreferences(appContext)
         // Do not advance the cursors before the device is paired, otherwise the history would be
         // consumed while there is nowhere to publish it.
-        if (preferences.pairCode.isNullOrBlank()) return@withContext
+        if (preferences.pairCode.isNullOrBlank()) return
 
         if (PermissionUtils.hasCallLogAccess(appContext)) {
             runCatching { syncCalls(appContext, preferences) }
@@ -44,7 +58,7 @@ object ActivityHistorySyncer {
 
     /* ------------------------------------------------------------------ calls */
 
-    private fun syncCalls(context: Context, preferences: AppPreferences) {
+    private suspend fun syncCalls(context: Context, preferences: AppPreferences) {
         val lastId = preferences.lastSyncedCallId
         val initial = lastId < 0L
         val selection = if (initial) null else "${CallLog.Calls._ID} > ?"
@@ -52,6 +66,7 @@ object ActivityHistorySyncer {
         val sortOrder = if (initial) {
             "${CallLog.Calls._ID} DESC LIMIT $INITIAL_ROWS"
         } else {
+            // No limit: every completed call is reconciled in id order.
             "${CallLog.Calls._ID} ASC"
         }
 
@@ -97,36 +112,44 @@ object ActivityHistorySyncer {
 
         if (rows.isEmpty()) return
 
-        // The initial query is DESC LIMIT 10; publish it oldest -> newest so the feed reads like a
-        // conversation, then remember the highest id.
-        val chronological = if (initial) rows.sortedBy { it.id } else rows.sortedBy { it.id }
+        val pairCode = preferences.pairCode?.takeIf { it.isNotBlank() } ?: return
+        val api = SupabaseProvider.restOrNull() ?: return
+        val initialRows = if (initial) rows.sortedBy { it.id } else rows.sortedBy { it.id }
         val sharing = preferences.isSharingEnabled(ActivityType.CALL)
-        var highest = lastId
 
-        chronological.forEach { row ->
-            if (row.id > highest) highest = row.id
-            if (!sharing || row.id <= lastId) return@forEach
+        for (row in initialRows) {
+            if (row.id <= lastId) continue
+
+            if (!sharing) {
+                // Sharing is off: consume the row without publishing so re-enabling sharing does
+                // not flood the feed with old calls.
+                preferences.setLastSyncedCallId(row.id)
+                continue
+            }
 
             val title = row.cachedName
                 .takeIf { it.isNotBlank() }
                 ?: row.number.takeIf { it.isNotBlank() }
                 ?: ContactResolver.resolvePhoneNumber(context, row.number)
-            val body = buildString {
-                append(callLabel(row.type))
-                if (row.durationSeconds > 0) append(" · ${row.durationSeconds}s")
+            val body = callBody(row.type, row.durationSeconds)
+
+            try {
+                api.insertActivity(
+                    ActivityInsertRow(
+                        user_id = preferences.userId,
+                        pair_code = pairCode,
+                        type = ActivityType.CALL.wire,
+                        title = title,
+                        body = body
+                    )
+                )
+                // Advance only after a successful insert: a transient network failure retries the
+                // same rows on the next pass instead of skipping them forever.
+                preferences.setLastSyncedCallId(row.id)
+            } catch (error: Exception) {
+                Log.w(TAG, "Call ${row.id} not published, will retry", error)
+                return
             }
-
-            ActivityLogger.log(
-                context = context,
-                type = ActivityType.CALL,
-                title = title,
-                body = body,
-                dedupeKey = ActivityLogger.keyOf("call", row.id.toString())
-            )
-        }
-
-        if (highest > lastId) {
-            preferences.setLastSyncedCallId(highest)
         }
     }
 
@@ -220,10 +243,22 @@ object ActivityHistorySyncer {
         CallLog.Calls.INCOMING_TYPE -> "Incoming"
         CallLog.Calls.OUTGOING_TYPE -> "Outgoing"
         CallLog.Calls.MISSED_TYPE -> "Missed"
-        CallLog.Calls.REJECTED_TYPE -> "Rejected"
+        CallLog.Calls.REJECTED_TYPE, CallLog.Calls.BLOCKED_TYPE -> "Declined"
         CallLog.Calls.VOICEMAIL_TYPE -> "Voicemail"
-        CallLog.Calls.BLOCKED_TYPE -> "Blocked"
         else -> "Call"
+    }
+
+    /** "2m 14s (Outgoing)" for connected calls, "0s (Missed)" for unanswered ones. */
+    private fun callBody(type: Int, durationSeconds: Long): String {
+        val label = callLabel(type)
+        val duration = formatDuration(durationSeconds)
+        return if (durationSeconds <= 0L) "$duration ($label)" else "$duration · $label"
+    }
+
+    private fun formatDuration(totalSeconds: Long): String {
+        val minutes = totalSeconds / 60
+        val seconds = totalSeconds % 60
+        return if (minutes > 0) "${minutes}m ${seconds}s" else "${seconds}s"
     }
 
     private data class CallRow(
@@ -242,4 +277,6 @@ object ActivityHistorySyncer {
         val date: Long,
         val type: Int
     )
+
+    private const val TAG = "ActivityHistorySyncer"
 }

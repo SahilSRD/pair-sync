@@ -74,7 +74,7 @@ class PairRepository(
     }
 
     /** Reads the shared activity feed, newest first. */
-    suspend fun fetchActivity(pairCode: String, limit: Int = 60): List<ActivityRow> =
+    suspend fun fetchActivity(pairCode: String, limit: Int = 150): List<ActivityRow> =
         rest.fetchActivity(pairCode, limit)
 
     /* ----------------------------------------------------------- storage */

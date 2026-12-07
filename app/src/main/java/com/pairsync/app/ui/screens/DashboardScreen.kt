@@ -196,6 +196,7 @@ fun DashboardScreen(
                     pairCode = state.pairCode,
                     partnerName = partner?.displayName?.takeIf { it.isNotBlank() } ?: "Your partner",
                     partnerOnline = partnerOnline,
+                    partnerLastSeen = partner?.lastSeen,
                     errorMessage = chatError,
                     onDismissError = onDismissChatError,
                     onSendMessage = onSendMessage

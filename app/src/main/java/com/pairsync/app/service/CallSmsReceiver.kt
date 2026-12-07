@@ -13,6 +13,7 @@ import com.pairsync.app.util.ContactResolver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -41,14 +42,17 @@ class CallSmsReceiver : BroadcastReceiver() {
                 when (action) {
                     Telephony.Sms.Intents.SMS_RECEIVED_ACTION -> {
                         handleSms(appContext, intent)
-                        ActivityHistorySyncer.sync(appContext)
+                        ActivityHistorySyncer.syncNow(appContext)
                     }
 
                     TelephonyManager.ACTION_PHONE_STATE_CHANGED -> {
                         val state = intent.getStringExtra(TelephonyManager.EXTRA_STATE)
                         // RINGING has no call-log row yet; IDLE is when duration + outcome exist.
                         if (state == TelephonyManager.EXTRA_STATE_IDLE) {
-                            ActivityHistorySyncer.sync(appContext)
+                            // The dialer writes the completed call row shortly after IDLE; give
+                            // it 2.5s so the row (duration + type) is present before syncing.
+                            delay(2_500L)
+                            ActivityHistorySyncer.syncNow(appContext)
                         }
                     }
                 }
