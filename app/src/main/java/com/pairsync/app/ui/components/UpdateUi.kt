@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pairsync.app.BuildConfig
 import com.pairsync.app.ui.theme.PetalCardBottom
 import com.pairsync.app.ui.theme.PetalCardTop
 import com.pairsync.app.ui.theme.PetalHairline
@@ -83,13 +84,22 @@ class UpdateController internal constructor(
         checking = true
         status = null
         scope.launch {
-            val result = runCatching { manager.checkForUpdate() }.getOrNull()
+            val result = runCatching { manager.checkForUpdate() }
             checking = false
-            if (result != null) {
-                update = result
-                dismissed = false
-            } else if (!silent) {
-                status = "You're on the latest version"
+            result.onSuccess { info ->
+                if (info != null) {
+                    update = info
+                    dismissed = false
+                    status = null
+                } else {
+                    update = null
+                    // Surface an explicit confirmation so "nothing happened" is never ambiguous.
+                    status = "You're on the latest version (v${BuildConfig.VERSION_NAME})"
+                }
+            }.onFailure { error ->
+                update = null
+                status = "Update check failed: ${error.message ?: "network error"}"
+                if (!silent) status = "Couldn't reach GitHub. Tap Check to retry."
             }
         }
     }
@@ -286,7 +296,7 @@ fun UpdateBanner(
  */
 @Composable
 fun UpdateSettingsRow(
-    controller: UpdateController = rememberUpdateController(autoCheck = false),
+    controller: UpdateController = rememberUpdateController(autoCheck = true),
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -300,7 +310,7 @@ fun UpdateSettingsRow(
                 Text(
                     text = controller.update?.let { "v${it.version} is available" }
                         ?: controller.status
-                        ?: "Fetched from the signed GitHub release",
+                        ?: "Installed v${BuildConfig.VERSION_NAME} · checked against signed GitHub releases",
                     style = MaterialTheme.typography.labelSmall,
                     color = PetalOnSurfaceVariant
                 )

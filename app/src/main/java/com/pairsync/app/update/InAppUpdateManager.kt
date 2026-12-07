@@ -46,27 +46,71 @@ class InAppUpdateManager(private val context: Context) {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    /** Returns the newest release when it is newer than [currentVersion], otherwise null. */
+    /**
+     * Returns the newest release when it is newer than [currentVersion], otherwise null.
+     *
+     * Network failures are propagated so the UI can distinguish "already up to date" from
+     * "couldn't reach GitHub". The public API is rate limited per IP, so a lightweight Atom
+     * feed fallback keeps update discovery working after the hourly API quota is exhausted.
+     */
     suspend fun checkForUpdate(currentVersion: String = BuildConfig.VERSION_NAME): UpdateInfo? =
         withContext(Dispatchers.IO) {
-            val release = runCatching { fetchLatestRelease() }.getOrNull() ?: return@withContext null
-            val latest = release.tag_name.removePrefix("v").trim()
+            val release = runCatching { fetchLatestRelease() }.getOrNull()
+            val info = if (release != null) infoFromApi(release) else infoFromAtomFeed()
+
+            val latest = info.version.removePrefix("v").trim()
             if (latest.isBlank() || !isNewer(latest, currentVersion)) return@withContext null
-
-            val assets = release.assets.filter { it.name.endsWith(".apk", ignoreCase = true) }
-            val apk = assets.firstOrNull { it.name.contains(latest, ignoreCase = true) }
-                ?: assets.firstOrNull()
-                ?: return@withContext null
-
-            UpdateInfo(
-                version = latest,
-                tagName = release.tag_name,
-                notes = release.body.orEmpty().trim(),
-                apkUrl = apk.browser_download_url,
-                apkSize = apk.size,
-                pageUrl = release.html_url.orEmpty()
-            )
+            info
         }
+
+    private fun infoFromApi(release: GitHubRelease): UpdateInfo {
+        val latest = release.tag_name.removePrefix("v").trim()
+        val assets = release.assets.filter { it.name.endsWith(".apk", ignoreCase = true) }
+        val apk = assets.firstOrNull { it.name.contains(latest, ignoreCase = true) }
+            ?: assets.firstOrNull()
+        return UpdateInfo(
+            version = latest.ifBlank { release.tag_name },
+            tagName = release.tag_name,
+            notes = release.body.orEmpty().trim(),
+            apkUrl = apk?.browser_download_url ?: apkUrlForTag(release.tag_name),
+            apkSize = apk?.size ?: 0L,
+            pageUrl = release.html_url.orEmpty()
+        )
+    }
+
+    /**
+     * Reads the newest tag from the repository's releases Atom feed. The feed is plain XML, is
+     * not subject to the REST rate limit, and the release workflow always uploads an asset named
+     * `PairSync-<tag>.apk`, so the APK URL is deterministic.
+     */
+    private suspend fun infoFromAtomFeed(): UpdateInfo {
+        val response = client.get(ATOM_FEED_URL) {
+            header("User-Agent", "PairSync-Android/${BuildConfig.VERSION_NAME}")
+        }
+        if (!response.status.isSuccess()) {
+            error("release feed request failed: ${response.status}")
+        }
+        val body = response.bodyAsText()
+        val tag = Regex("""releases/tag/([^\"<> ]+)""")
+            .find(body)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.trim()
+            ?: error("release feed contains no tag")
+        return UpdateInfo(
+            version = tag.removePrefix("v").ifBlank { tag },
+            tagName = tag,
+            notes = "",
+            apkUrl = apkUrlForTag(tag),
+            apkSize = 0L,
+            pageUrl = "https://github.com/$REPO/releases/tag/$tag"
+        )
+    }
+
+    private fun apkUrlForTag(tag: String): String {
+        val version = tag.removePrefix("v").ifBlank { tag }
+        return "https://github.com/$REPO/releases/download/$tag/PairSync-v$version.apk"
+    }
 
     private suspend fun fetchLatestRelease(): GitHubRelease {
         val response = client.get(LATEST_RELEASE_URL) {
@@ -111,7 +155,7 @@ class InAppUpdateManager(private val context: Context) {
                         val percent = if (total > 0) {
                             ((downloaded * 100) / total).toInt().coerceIn(0, 100)
                         } else {
-                            -1
+                            0
                         }
                         onProgress(percent)
                     }
@@ -205,8 +249,10 @@ class InAppUpdateManager(private val context: Context) {
 
     private companion object {
         const val TAG = "InAppUpdate"
+        const val REPO = "SahilSRD/pair-sync"
         const val LATEST_RELEASE_URL =
-            "https://api.github.com/repos/SahilSRD/pair-sync/releases/latest"
+            "https://api.github.com/repos/$REPO/releases/latest"
+        const val ATOM_FEED_URL = "https://github.com/$REPO/releases.atom"
         val client = HttpClient(Android)
     }
 }
