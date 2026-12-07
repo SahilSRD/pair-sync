@@ -355,7 +355,10 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
      * changed it while the app was in the background.
      */
     fun onAppOpened() {
-        viewModelScope.launch { syncOwnWallpaperNow() }
+        viewModelScope.launch {
+            syncOwnWallpaperNow()
+            runCatching { com.pairsync.app.service.ActivityHistorySyncer.sync(getApplication()) }
+        }
     }
 
     /** Uploads the current wallpaper when it differs from the last uploaded one. */

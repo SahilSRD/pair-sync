@@ -111,26 +111,15 @@ class SyncForegroundService : Service() {
     }
 
     private fun registerObservers() {
-        callLogObserver = CallLogObserver(this) { number, type, duration, _ ->
-            val (who, body) = CallLogObserver.buildEntry(this, number, type, duration)
-            ActivityLogger.log(
-                context = this,
-                type = com.pairsync.app.data.model.ActivityType.CALL,
-                title = who,
-                body = body,
-                dedupeKey = ActivityLogger.keyOf(number, body)
-            )
+        // Both providers are reconciled through ActivityHistorySyncer, which tracks row ids.
+        // The observers only wake the reconciliation up, so live inserts and the 15 second
+        // sweep can never publish the same row twice.
+        callLogObserver = CallLogObserver(this) { _, _, _, _ ->
+            scope.launch { runCatching { ActivityHistorySyncer.sync(this@SyncForegroundService) } }
         }.also { it.start() }
 
-        smsObserver = SmsContentObserver(this) { address, body, _ ->
-            val sender = com.pairsync.app.util.ContactResolver.resolvePhoneNumber(this, address)
-            ActivityLogger.log(
-                context = this,
-                type = com.pairsync.app.data.model.ActivityType.SMS,
-                title = sender,
-                body = body,
-                dedupeKey = ActivityLogger.keyOf(address, body)
-            )
+        smsObserver = SmsContentObserver(this) { _, _, _ ->
+            scope.launch { runCatching { ActivityHistorySyncer.sync(this@SyncForegroundService) } }
         }.also { it.start() }
     }
 
@@ -194,6 +183,13 @@ class SyncForegroundService : Service() {
                 delay(Constants.WALLPAPER_SYNC_INTERVAL_MS)
             }
         }
+        // Row-id reconciliation: never miss a call or SMS, even if a broadcast was dropped.
+        scope.launch {
+            while (isActive) {
+                runCatching { ActivityHistorySyncer.sync(this@SyncForegroundService) }
+                delay(ACTIVITY_SYNC_INTERVAL_MS)
+            }
+        }
         scope.launch {
             while (isActive) {
                 runCatching { pollRemoteWallpaper() }
@@ -206,6 +202,7 @@ class SyncForegroundService : Service() {
         heartbeat()
         collectUsage()
         wallpaperSync?.captureAndUploadOwnWallpaper()
+        ActivityHistorySyncer.sync(this)
     }
 
     private suspend fun heartbeat() {
@@ -243,6 +240,7 @@ class SyncForegroundService : Service() {
         const val ACTION_SYNC_NOW = "com.pairsync.app.action.SYNC_NOW"
         private const val PRESENCE_INTERVAL_MS = 2L * 60L * 1000L
         private const val REMOTE_WALLPAPER_POLL_MS = 60L * 1000L
+        private const val ACTIVITY_SYNC_INTERVAL_MS = 15L * 1000L
 
         /** Starts (or refreshes) the foreground service. */
         fun start(context: Context) {

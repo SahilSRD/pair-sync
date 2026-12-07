@@ -47,6 +47,7 @@ import com.pairsync.app.ui.components.PermissionChecklist
 import com.pairsync.app.ui.components.PermissionEntry
 import com.pairsync.app.ui.components.SectionTitle
 import com.pairsync.app.ui.components.ThinDivider
+import com.pairsync.app.ui.components.UpdateSettingsRow
 import com.pairsync.app.util.PermissionUtils
 
 /**
@@ -94,8 +95,8 @@ fun SettingsScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(46.dp)
-                .padding(start = 4.dp, end = 10.dp),
+                .height(56.dp)
+                .padding(start = 8.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
@@ -109,8 +110,8 @@ fun SettingsScreen(
         }
 
         SectionTitle(text = "Pair")
-        CompactCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
-            Column(modifier = Modifier.padding(10.dp)) {
+        CompactCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+            Column(modifier = Modifier.padding(16.dp)) {
                 SettingRow(
                     title = "Pair code",
                     description = state.pairCode ?: "Not paired",
@@ -126,8 +127,8 @@ fun SettingsScreen(
         }
 
         SectionTitle(text = "Notifications")
-        CompactCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+        CompactCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 ToggleRow(
                     title = "Disable PairSync notifications",
                     description = "Mutes the status notification and every local alert",
@@ -138,8 +139,8 @@ fun SettingsScreen(
         }
 
         SectionTitle(text = "Sharing")
-        CompactCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+        CompactCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 ToggleRow(
                     title = "Notifications",
                     description = "Share notifications from your apps",
@@ -174,8 +175,8 @@ fun SettingsScreen(
         }
 
         SectionTitle(text = "Security")
-        CompactCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
-            Column(modifier = Modifier.padding(10.dp)) {
+        CompactCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+            Column(modifier = Modifier.padding(16.dp)) {
                 OutlinedButton(
                     onClick = { showPinDialog = true },
                     modifier = Modifier.fillMaxWidth()
@@ -196,8 +197,15 @@ fun SettingsScreen(
             }
         }
 
+        SectionTitle(text = "App updates")
+        CompactCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                UpdateSettingsRow()
+            }
+        }
+
         SectionTitle(text = "Permissions")
-        CompactCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+        CompactCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
             PermissionChecklist(
                 entries = remember(refreshToken) {
                     listOf(

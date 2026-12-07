@@ -1,4 +1,4 @@
-name: Build APKs
+name: Build & Release APKs
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-apk:
@@ -39,17 +39,27 @@ jobs:
             chmod +x gradlew
           fi
 
+      - name: Read app version
+        id: version
+        run: |
+          VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -1)
+          echo "Building version $VERSION"
+          echo "name=$VERSION" >> "$GITHUB_OUTPUT"
+
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
 
+      - name: Rename debug APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk "PairSync-v${{ steps.version.outputs.name }}-debug.apk"
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: PairSync-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: PairSync-v${{ steps.version.outputs.name }}-debug.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -61,6 +71,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -82,14 +94,24 @@ jobs:
             chmod +x gradlew
           fi
 
+      - name: Read app version
+        id: version
+        run: |
+          VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -1)
+          echo "Releasing version $VERSION"
+          echo "name=$VERSION" >> "$GITHUB_OUTPUT"
+
       - name: Check release signing material
         id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
             echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "No release keystore configured, skipping the signed release build."
+            echo "Release secrets are incomplete, skipping the signed release build."
           else
             echo "available=true" >> "$GITHUB_OUTPUT"
           fi
@@ -113,11 +135,26 @@ jobs:
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
 
+      - name: Rename release APK
+        if: steps.signing.outputs.available == 'true'
+        run: cp app/build/outputs/apk/release/app-release.apk "PairSync-v${{ steps.version.outputs.name }}.apk"
+
       - name: Upload signed release APK
         if: steps.signing.outputs.available == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: PairSync-release-apk
-          path: app/build/outputs/apk/release/app-release.apk
+          path: PairSync-v${{ steps.version.outputs.name }}.apk
           if-no-files-found: error
           retention-days: 90
+
+      - name: Publish GitHub Release
+        if: steps.signing.outputs.available == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.name }}
+          name: PairSync v${{ steps.version.outputs.name }}
+          files: PairSync-v${{ steps.version.outputs.name }}.apk
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          make_latest: true

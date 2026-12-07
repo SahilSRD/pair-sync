@@ -21,16 +21,19 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pairsync.app.ui.theme.ChargingAmber
+import com.pairsync.app.ui.theme.PetalCardBottom
+import com.pairsync.app.ui.theme.PetalCardTop
+import com.pairsync.app.ui.theme.PetalHairline
 import com.pairsync.app.ui.theme.OfflineGrey
 import com.pairsync.app.ui.theme.OnlineGreen
 
@@ -51,7 +54,7 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier, trailing: String? 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 3.dp),
+            .padding(horizontal = 20.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -231,17 +234,17 @@ fun ThinDivider(modifier: Modifier = Modifier) {
     )
 }
 
-/** Surface wrapper that gives every card the same compact look. */
+/** Glassmorphic velvet card shared by Controls and the compact panels. */
 @Composable
 fun CompactCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 0.dp
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(Brush.verticalGradient(listOf(PetalCardTop, PetalCardBottom)))
+            .border(1.dp, PetalHairline.copy(alpha = 0.65f), RoundedCornerShape(22.dp))
     ) {
         content()
     }

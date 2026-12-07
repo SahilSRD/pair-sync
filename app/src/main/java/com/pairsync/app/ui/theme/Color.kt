@@ -11,6 +11,16 @@ val PetalSurfaceVariant = Color(0xFF221726) // slightly elevated surface
 val PetalOutline = Color(0xFF3D263B)        // subtle rose-tinted borders
 val PetalOutlineVariant = Color(0xFF2E1D2E) // fainter border
 
+// Glassmorphic velvet cards
+val PetalCardTop = Color(0xFF1F1423)
+val PetalCardBottom = Color(0xFF140D17)
+val PetalHairline = Color(0xFF472944)
+val PetalEmerald = Color(0xFF34D399)
+val PetalSky = Color(0xFF38BDF8)
+val PetalBlush = Color(0xFFFDA4AF)
+val PetalRoseDeep = Color(0xFFE11D48)
+val PetalPlumBubble = Color(0xFF231728)
+
 // Primary (vibrant rose-crimson)
 val PetalPrimary = Color(0xFFF43F5E)
 val PetalOnPrimary = Color(0xFFFFFFFF)
