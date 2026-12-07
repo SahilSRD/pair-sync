@@ -32,7 +32,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
-import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Home
@@ -42,8 +41,6 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wallpaper
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -82,7 +79,6 @@ import com.pairsync.app.data.model.ActivityFilter
 import com.pairsync.app.data.model.AppUsageEntry
 import com.pairsync.app.data.model.DeviceSnapshot
 import com.pairsync.app.data.model.ViewMode
-import com.pairsync.app.data.remote.ChatMessageRow
 import com.pairsync.app.service.ActivityHistorySyncer
 import com.pairsync.app.ui.HomeUiState
 import com.pairsync.app.ui.components.ActivityFeedRow
@@ -112,25 +108,20 @@ import com.pairsync.app.ui.theme.PetalSurfaceVariant
 import com.pairsync.app.util.PairCode
 import com.pairsync.app.util.TimeUtils
 
-/** Bottom navigation destinations of the Petallock dashboard. */
+/** Tab destinations of the Petallock dashboard. */
 enum class DashboardTab(val label: String, val icon: ImageVector) {
     Overview("Overview", Icons.Rounded.Home),
-    Chat("Chat", Icons.Rounded.ChatBubble),
     Activity("Activity", Icons.Rounded.Notifications)
 }
 
 /**
- * Petallock dashboard: a romantic dark rose-velvet overview of both phones, a private 1-on-1
- * chat and the shared activity feed.
+ * Petallock dashboard: a romantic dark rose-velvet overview of both phones and the shared
+ * activity feed.
  */
 @Composable
 fun DashboardScreen(
     state: HomeUiState,
     tab: DashboardTab,
-    chatMessages: List<ChatMessageRow>,
-    unreadChatCount: Int,
-    chatError: String?,
-    myUserId: String,
     onTabChange: (DashboardTab) -> Unit,
     onViewModeChange: (ViewMode) -> Unit,
     onChangeWallpaper: () -> Unit,
@@ -138,8 +129,6 @@ fun DashboardScreen(
     onOpenControls: () -> Unit,
     onCreatePairCode: () -> Unit,
     onJoinPairCode: (String) -> Unit,
-    onSendMessage: (String) -> Unit,
-    onDismissChatError: () -> Unit,
     onFilterChange: (ActivityFilter) -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier
@@ -149,7 +138,6 @@ fun DashboardScreen(
     val shownDevice = if (viewMode == ViewMode.PARTNER) partner else state.me
     val partnerOnline = partner?.isOnline == true
     val context = LocalContext.current
-    var chatComposerFocused by remember { mutableStateOf(false) }
 
     // Reconcile calls/SMS by provider row id, so nothing that happened while the app was
     // closed is lost.
@@ -194,19 +182,6 @@ fun DashboardScreen(
                     onRefresh = onRefresh
                 )
 
-                DashboardTab.Chat -> ChatScreen(
-                    messages = chatMessages,
-                    myUserId = myUserId,
-                    pairCode = state.pairCode,
-                    partnerName = partner?.displayName?.takeIf { it.isNotBlank() } ?: "Your partner",
-                    partnerOnline = partnerOnline,
-                    partnerLastSeen = partner?.lastSeen,
-                    errorMessage = chatError,
-                    onDismissError = onDismissChatError,
-                    onSendMessage = onSendMessage,
-                    onComposerFocusChanged = { chatComposerFocused = it }
-                )
-
                 DashboardTab.Activity -> ActivityTab(
                     state = state,
                     onFilterChange = onFilterChange,
@@ -215,15 +190,10 @@ fun DashboardScreen(
             }
         }
 
-        // The bottom bar slides out of the way while the chat composer is focused so the
-        // keyboard and the glass input pill share a seamless surface.
-        if (!(tab == DashboardTab.Chat && chatComposerFocused)) {
-            PetalBottomBar(
-                selected = tab,
-                unreadChatCount = unreadChatCount,
-                onSelect = onTabChange
-            )
-        }
+        PetalBottomBar(
+            selected = tab,
+            onSelect = onTabChange
+        )
     }
 }
 
@@ -347,7 +317,6 @@ private fun BatteryPill(device: DeviceSnapshot?) {
 @Composable
 private fun PetalBottomBar(
     selected: DashboardTab,
-    unreadChatCount: Int,
     onSelect: (DashboardTab) -> Unit
 ) {
     Box(
@@ -384,28 +353,10 @@ private fun PetalBottomBar(
                     selected = selectedTab,
                     onClick = { onSelect(destination) },
                     icon = {
-                        if (destination == DashboardTab.Chat && unreadChatCount > 0) {
-                            BadgedBox(
-                                badge = {
-                                    Badge(containerColor = PetalPrimary) {
-                                        Text(
-                                            text = if (unreadChatCount > 9) "9+" else unreadChatCount.toString(),
-                                            color = PetalOnPrimary
-                                        )
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = destination.icon,
-                                    contentDescription = destination.label
-                                )
-                            }
-                        } else {
-                            Icon(
-                                imageVector = destination.icon,
-                                contentDescription = destination.label
-                            )
-                        }
+                        Icon(
+                            imageVector = destination.icon,
+                            contentDescription = destination.label
+                        )
                     },
                     label = { Text(destination.label) },
                     colors = NavigationBarItemDefaults.colors(

@@ -73,11 +73,6 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         viewModel.onAppOpened()
     }
-
-    override fun onStop() {
-        super.onStop()
-        viewModel.setChatVisible(false)
-    }
 }
 
 @Composable
@@ -90,12 +85,6 @@ private fun PairSyncRoot(viewModel: PairSyncViewModel) {
     var controlsVisible by remember { mutableStateOf(false) }
     var dashboardTab by remember { mutableStateOf(DashboardTab.Overview) }
     val snackbarHostState = remember { SnackbarHostState() }
-
-    LaunchedEffect(dashboardTab, controlsVisible, appState) {
-        viewModel.setChatVisible(
-            appState == AppState.Home && !controlsVisible && dashboardTab == DashboardTab.Chat
-        )
-    }
 
     LaunchedEffect(Unit) {
         viewModel.messages.collect { message ->
@@ -168,10 +157,6 @@ private fun PairSyncRoot(viewModel: PairSyncViewModel) {
                     DashboardScreen(
                         state = homeState,
                         tab = dashboardTab,
-                        chatMessages = homeState.chatMessages,
-                        unreadChatCount = homeState.unreadChatCount,
-                        chatError = homeState.chatError,
-                        myUserId = viewModel.myUserId,
                         onTabChange = { dashboardTab = it },
                         onViewModeChange = viewModel::setViewMode,
                         onChangeWallpaper = {
@@ -194,10 +179,6 @@ private fun PairSyncRoot(viewModel: PairSyncViewModel) {
                         onOpenControls = { controlsVisible = true },
                         onCreatePairCode = viewModel::createPairCode,
                         onJoinPairCode = viewModel::joinPairCode,
-                        onSendMessage = { text ->
-                            viewModel.sendChatMessage(text)
-                        },
-                        onDismissChatError = viewModel::clearChatError,
                         onFilterChange = viewModel::setFilter,
                         onRefresh = { viewModel.refresh() }
                     )

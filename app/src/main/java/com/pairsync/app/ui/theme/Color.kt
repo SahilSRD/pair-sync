@@ -49,12 +49,6 @@ val PetalNotification = Color(0xFF8B5CF6)
 val PetalCall = Color(0xFF3DDC84)
 val PetalSms = Color(0xFFC084FC)
 
-// Chat bubble colors
-val PetalChatMine = Color(0xFFF43F5E)
-val PetalChatMineText = Color(0xFFFFFFFF)
-val PetalChatTheirs = Color(0xFF221726)
-val PetalChatTheirsBorder = Color(0xFF3D263B)
-val PetalChatTheirsText = Color(0xFFFDF2F8)
 
 // Legacy names kept for compatibility (mapped to Petallock)
 val PairSyncPurple = PetalPrimary

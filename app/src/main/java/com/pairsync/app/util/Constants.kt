@@ -28,9 +28,7 @@ object Constants {
     /* Notifications */
     const val CHANNEL_STATUS_VISIBLE = "pairsync_status_visible"
     const val CHANNEL_STATUS_SILENT = "pairsync_status_silent"
-    const val CHANNEL_MESSAGES = "pairsync_messages"
     const val FOREGROUND_NOTIFICATION_ID = 4242
-    const val CHAT_NOTIFICATION_ID = 4250
 
     /* Pairing */
     const val PAIR_CODE_LENGTH = 6
