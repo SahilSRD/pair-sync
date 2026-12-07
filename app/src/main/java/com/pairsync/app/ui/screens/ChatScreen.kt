@@ -118,21 +118,28 @@ fun ChatScreen(
     val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
 
-    val nearBottom by remember {
+    // True only when the final message is actually rendered on screen, so the "Latest" pill
+    // disappears the instant the user reaches the bottom.
+    val isAtBottom by remember {
         derivedStateOf {
             val info = listState.layoutInfo
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            lastVisible >= info.totalItemsCount - 3
+            info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 1
         }
     }
     val showScrollToBottom by remember {
-        derivedStateOf {
-            messages.isNotEmpty() && listState.firstVisibleItemIndex < messages.lastIndex - 3
-        }
+        derivedStateOf { messages.isNotEmpty() && !isAtBottom }
     }
 
+    // Jump straight to the newest message the first time the conversation is shown. Later
+    // arrivals only auto-scroll when the user is already reading the bottom of the thread.
+    var jumpedToLatest by remember { mutableStateOf(false) }
     LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty() && nearBottom) {
+        if (messages.isEmpty()) return@LaunchedEffect
+        if (!jumpedToLatest) {
+            listState.scrollToItem(messages.lastIndex)
+            jumpedToLatest = true
+        } else if (isAtBottom) {
             listState.animateScrollToItem(messages.lastIndex)
         }
     }
@@ -197,7 +204,14 @@ fun ChatScreen(
                             .padding(end = 18.dp, bottom = 10.dp),
                         onClick = {
                             scope.launch {
-                                listState.animateScrollToItem(messages.lastIndex)
+                                val distance = messages.lastIndex - listState.firstVisibleItemIndex
+                                if (distance > 25) {
+                                    // Far away: jump, then settle on the very last item so the
+                                    // pill disappears immediately.
+                                    listState.scrollToItem(messages.lastIndex)
+                                } else {
+                                    listState.animateScrollToItem(messages.lastIndex)
+                                }
                             }
                         }
                     )
