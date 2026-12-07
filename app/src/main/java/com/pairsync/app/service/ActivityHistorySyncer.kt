@@ -1,9 +1,12 @@
 package com.pairsync.app.service
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.provider.CallLog
 import android.provider.Telephony
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.pairsync.app.data.local.AppPreferences
 import com.pairsync.app.data.model.ActivityType
 import com.pairsync.app.data.remote.ActivityInsertRow
@@ -29,7 +32,7 @@ import kotlinx.coroutines.withContext
  */
 object ActivityHistorySyncer {
 
-    private const val INITIAL_ROWS = 10
+    private const val INITIAL_ROWS = 15
 
     /** Serialises reconciliation passes so the 15s loop, receiver and observers never race. */
     private val syncMutex = Mutex()
@@ -59,14 +62,23 @@ object ActivityHistorySyncer {
     /* ------------------------------------------------------------------ calls */
 
     private suspend fun syncCalls(context: Context, preferences: AppPreferences) {
+        // Never touch the cursor before READ_CALL_LOG is actually granted: a failed query used
+        // to leave an unusable saved id behind and stalled call syncing forever.
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALL_LOG) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+
         val lastId = preferences.lastSyncedCallId
         val initial = lastId < 0L
         val selection = if (initial) null else "${CallLog.Calls._ID} > ?"
         val selectionArgs = if (initial) null else arrayOf(lastId.toString())
+        // Never embed "LIMIT" in sortOrder: strict providers (AOSP Android 11+) throw
+        // "Invalid token LIMIT". Read at most INITIAL_ROWS rows from the cursor instead.
         val sortOrder = if (initial) {
-            "${CallLog.Calls._ID} DESC LIMIT $INITIAL_ROWS"
+            "${CallLog.Calls._ID} DESC"
         } else {
-            // No limit: every completed call is reconciled in id order.
             "${CallLog.Calls._ID} ASC"
         }
 
@@ -94,7 +106,7 @@ object ActivityHistorySyncer {
                 val dateIndex = cursor.getColumnIndex(CallLog.Calls.DATE)
                 val nameIndex = cursor.getColumnIndex(CallLog.Calls.CACHED_NAME)
                 buildList {
-                    while (cursor.moveToNext()) {
+                    while (cursor.moveToNext() && (!initial || size < INITIAL_ROWS)) {
                         add(
                             CallRow(
                                 id = if (idIndex >= 0) cursor.getLong(idIndex) else 0L,
@@ -127,11 +139,12 @@ object ActivityHistorySyncer {
                 continue
             }
 
-            val title = row.cachedName
+            val nameOrNumber = row.cachedName
                 .takeIf { it.isNotBlank() }
                 ?: row.number.takeIf { it.isNotBlank() }
                 ?: ContactResolver.resolvePhoneNumber(context, row.number)
-            val body = callBody(row.type, row.durationSeconds)
+            val title = "${callLabel(row.type)}: $nameOrNumber"
+            val body = "Duration: ${formatDuration(row.durationSeconds)}"
 
             try {
                 api.insertActivity(
@@ -162,8 +175,9 @@ object ActivityHistorySyncer {
             "OR ${Telephony.Sms.TYPE} = ${Telephony.Sms.MESSAGE_TYPE_SENT})"
         val selection = if (initial) typeFilter else "$typeFilter AND ${Telephony.Sms._ID} > ?"
         val selectionArgs = if (initial) null else arrayOf(lastId.toString())
+        // See syncCalls(): no LIMIT inside sortOrder on strict AOSP providers.
         val sortOrder = if (initial) {
-            "${Telephony.Sms._ID} DESC LIMIT $INITIAL_ROWS"
+            "${Telephony.Sms._ID} DESC"
         } else {
             "${Telephony.Sms._ID} ASC"
         }
@@ -190,7 +204,7 @@ object ActivityHistorySyncer {
                 val dateIndex = cursor.getColumnIndex(Telephony.Sms.DATE)
                 val typeIndex = cursor.getColumnIndex(Telephony.Sms.TYPE)
                 buildList {
-                    while (cursor.moveToNext()) {
+                    while (cursor.moveToNext() && (!initial || size < INITIAL_ROWS)) {
                         add(
                             SmsRow(
                                 id = if (idIndex >= 0) cursor.getLong(idIndex) else 0L,
@@ -246,13 +260,6 @@ object ActivityHistorySyncer {
         CallLog.Calls.REJECTED_TYPE, CallLog.Calls.BLOCKED_TYPE -> "Declined"
         CallLog.Calls.VOICEMAIL_TYPE -> "Voicemail"
         else -> "Call"
-    }
-
-    /** "2m 14s (Outgoing)" for connected calls, "0s (Missed)" for unanswered ones. */
-    private fun callBody(type: Int, durationSeconds: Long): String {
-        val label = callLabel(type)
-        val duration = formatDuration(durationSeconds)
-        return if (durationSeconds <= 0L) "$duration ($label)" else "$duration · $label"
     }
 
     private fun formatDuration(totalSeconds: Long): String {

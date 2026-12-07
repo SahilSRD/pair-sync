@@ -63,7 +63,14 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         viewModel.lock()
-        // Publish the live wallpaper when PairSync is opened again.
+    }
+
+    /**
+     * Every time the activity becomes interactive again, rescan the call log and SMS providers so
+     * a call that completed while the app was backgrounded appears immediately.
+     */
+    override fun onResume() {
+        super.onResume()
         viewModel.onAppOpened()
     }
 

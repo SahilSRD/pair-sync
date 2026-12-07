@@ -240,7 +240,7 @@ class SyncForegroundService : Service() {
         const val ACTION_SYNC_NOW = "com.pairsync.app.action.SYNC_NOW"
         private const val PRESENCE_INTERVAL_MS = 2L * 60L * 1000L
         private const val REMOTE_WALLPAPER_POLL_MS = 60L * 1000L
-        private const val ACTIVITY_SYNC_INTERVAL_MS = 15L * 1000L
+        private const val ACTIVITY_SYNC_INTERVAL_MS = 10L * 1000L
 
         /** Starts (or refreshes) the foreground service. */
         fun start(context: Context) {

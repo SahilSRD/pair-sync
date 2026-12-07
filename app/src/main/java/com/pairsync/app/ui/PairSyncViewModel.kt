@@ -345,8 +345,12 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
     fun refresh() {
         viewModelScope.launch {
             refreshInternal()
-            // A manual refresh also publishes a changed live wallpaper right away.
+            // A manual refresh also publishes a changed live wallpaper right away and rescans
+            // the call log / SMS providers for anything the background loop missed.
             syncOwnWallpaperNow()
+            runCatching {
+                com.pairsync.app.service.ActivityHistorySyncer.syncNow(getApplication())
+            }
         }
     }
 
@@ -357,7 +361,7 @@ class PairSyncViewModel(application: Application) : AndroidViewModel(application
     fun onAppOpened() {
         viewModelScope.launch {
             syncOwnWallpaperNow()
-            runCatching { com.pairsync.app.service.ActivityHistorySyncer.sync(getApplication()) }
+            runCatching { com.pairsync.app.service.ActivityHistorySyncer.syncNow(getApplication()) }
         }
     }
 

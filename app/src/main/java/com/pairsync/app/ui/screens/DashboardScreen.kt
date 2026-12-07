@@ -149,6 +149,7 @@ fun DashboardScreen(
     val shownDevice = if (viewMode == ViewMode.PARTNER) partner else state.me
     val partnerOnline = partner?.isOnline == true
     val context = LocalContext.current
+    var chatComposerFocused by remember { mutableStateOf(false) }
 
     // Reconcile calls/SMS by provider row id, so nothing that happened while the app was
     // closed is lost.
@@ -202,7 +203,8 @@ fun DashboardScreen(
                     partnerLastSeen = partner?.lastSeen,
                     errorMessage = chatError,
                     onDismissError = onDismissChatError,
-                    onSendMessage = onSendMessage
+                    onSendMessage = onSendMessage,
+                    onComposerFocusChanged = { chatComposerFocused = it }
                 )
 
                 DashboardTab.Activity -> ActivityTab(
@@ -213,11 +215,15 @@ fun DashboardScreen(
             }
         }
 
-        PetalBottomBar(
-            selected = tab,
-            unreadChatCount = unreadChatCount,
-            onSelect = onTabChange
-        )
+        // The bottom bar slides out of the way while the chat composer is focused so the
+        // keyboard and the glass input pill share a seamless surface.
+        if (!(tab == DashboardTab.Chat && chatComposerFocused)) {
+            PetalBottomBar(
+                selected = tab,
+                unreadChatCount = unreadChatCount,
+                onSelect = onTabChange
+            )
+        }
     }
 }
 

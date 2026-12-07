@@ -1,12 +1,18 @@
 package com.pairsync.app.ui.screens
 
 import android.widget.Toast
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,21 +39,21 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -57,29 +64,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pairsync.app.data.remote.ChatMessageRow
-import com.pairsync.app.ui.theme.PetalCardBottom
-import com.pairsync.app.ui.theme.PetalChatMineText
-import com.pairsync.app.ui.theme.PetalChatTheirsText
 import com.pairsync.app.ui.theme.PetalEmerald
-import com.pairsync.app.ui.theme.PetalHairline
 import com.pairsync.app.ui.theme.PetalOffline
 import com.pairsync.app.ui.theme.PetalOnPrimary
-import com.pairsync.app.ui.theme.PetalOnSurfaceVariant
-import com.pairsync.app.ui.theme.PetalPrimary
 import com.pairsync.app.ui.theme.PetalSecondary
 import com.pairsync.app.util.TimeUtils
 import kotlinx.coroutines.launch
@@ -89,12 +93,22 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+private val VelvetBar = Color(0xFF140D17)
+private val BarcodeBorder = Color(0xFF472944)
+private val RoseLight = Color(0xFFFB7185)
+private val RosePrimary = Color(0xFFF43F5E)
+private val RoseDeep = Color(0xFFBE123C)
+private val ReceivedBubble = Color(0xFF231629)
+private val ReceivedText = Color(0xFFFDF2F8)
+private val MutedRose = Color(0xFF9E7F92)
+private val ComposerSurface = Color(0xFF1E1323)
+
 /**
  * Private 1-on-1 chat backed by Supabase `chat_messages`.
  *
- * Flagship Petallock messaging: glass top bar with presence, date separators, sender grouping,
- * rose-gradient sent bubbles with read ticks, long-press copy, quick heart send and a floating
- * glass composer with scroll-to-latest.
+ * Boutique Petallock messaging: frosted velvet header with presence, date separators, grouped
+ * bubbles with adaptive tails, long-press copy, romantic empty state with starter chips and a
+ * floating glass composer that rides directly above the keyboard.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -108,6 +122,7 @@ fun ChatScreen(
     errorMessage: String?,
     onDismissError: () -> Unit,
     onSendMessage: (String) -> Unit,
+    onComposerFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var draft by remember { mutableStateOf("") }
@@ -118,8 +133,6 @@ fun ChatScreen(
     val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
 
-    // True only when the final message is actually rendered on screen, so the "Latest" pill
-    // disappears the instant the user reaches the bottom.
     val isAtBottom by remember {
         derivedStateOf {
             val info = listState.layoutInfo
@@ -127,12 +140,8 @@ fun ChatScreen(
             info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 1
         }
     }
-    val showScrollToBottom by remember {
-        derivedStateOf { messages.isNotEmpty() && !isAtBottom }
-    }
 
-    // Jump straight to the newest message the first time the conversation is shown. Later
-    // arrivals only auto-scroll when the user is already reading the bottom of the thread.
+    // Open directly on the newest message; later arrivals only follow when already at the bottom.
     var jumpedToLatest by remember { mutableStateOf(false) }
     LaunchedEffect(messages.size) {
         if (messages.isEmpty()) return@LaunchedEffect
@@ -144,155 +153,167 @@ fun ChatScreen(
         }
     }
 
-    Box(
+    DisposableEffect(Unit) {
+        onDispose { onComposerFocusChanged(false) }
+    }
+
+    Scaffold(
         modifier = modifier
             .fillMaxSize()
-            .imePadding()
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            ChatTopBar(
-                partnerName = partnerName,
-                online = partnerOnline,
-                lastSeen = partnerLastSeen
-            )
+            .imePadding(),
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0)
+    ) { padding ->
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                ChatHeader(
+                    partnerName = partnerName,
+                    online = partnerOnline,
+                    lastSeen = partnerLastSeen
+                )
 
-            if (!errorMessage.isNullOrBlank()) {
-                ChatErrorBanner(message = errorMessage, onDismiss = onDismissError)
-            }
-
-            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                if (messages.isEmpty()) {
-                    EmptyChat(pairCode = pairCode)
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                        state = listState,
-                        verticalArrangement = Arrangement.Top,
-                        contentPadding = PaddingValues(top = 6.dp, bottom = 14.dp)
-                    ) {
-                        itemsIndexed(
-                            items = messages,
-                            key = { _, message -> message.id ?: message.created_at ?: message.message }
-                        ) { index, message ->
-                            val previous = messages.getOrNull(index - 1)
-                            val next = messages.getOrNull(index + 1)
-                            val mine = message.sender_id == myUserId
-                            if (showsDateSeparator(previous?.created_at, message.created_at)) {
-                                DateSeparator(formatDay(message.created_at))
-                            }
-                            val firstInGroup = !sameGroup(previous, message)
-                            val lastInGroup = !sameGroup(message, next)
-                            ChatBubble(
-                                message = message,
-                                mine = mine,
-                                firstInGroup = firstInGroup,
-                                lastInGroup = lastInGroup,
-                                onLongPress = {
-                                    clipboard.setText(AnnotatedString(message.message))
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
-                                }
-                            )
-                        }
-                    }
+                if (!errorMessage.isNullOrBlank()) {
+                    ChatErrorBanner(message = errorMessage, onDismiss = onDismissError)
                 }
 
-                if (showScrollToBottom) {
-                    ScrollToBottomPill(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 18.dp, bottom = 10.dp),
-                        onClick = {
-                            scope.launch {
-                                val distance = messages.lastIndex - listState.firstVisibleItemIndex
-                                if (distance > 25) {
-                                    // Far away: jump, then settle on the very last item so the
-                                    // pill disappears immediately.
-                                    listState.scrollToItem(messages.lastIndex)
-                                } else {
-                                    listState.animateScrollToItem(messages.lastIndex)
+                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    if (messages.isEmpty()) {
+                        EmptyChat(
+                            pairCode = pairCode,
+                            onStarter = { text ->
+                                if (!pairCode.isNullOrBlank()) {
+                                    onSendMessage(text)
+                                    keyboardController?.hide()
                                 }
                             }
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                            state = listState,
+                            verticalArrangement = Arrangement.Top,
+                            contentPadding = PaddingValues(top = 6.dp, bottom = 14.dp)
+                        ) {
+                            itemsIndexed(
+                                items = messages,
+                                key = { _, message ->
+                                    message.id ?: message.created_at ?: message.message
+                                }
+                            ) { index, message ->
+                                val previous = messages.getOrNull(index - 1)
+                                val next = messages.getOrNull(index + 1)
+                                val mine = message.sender_id == myUserId
+                                if (showsDateSeparator(previous?.created_at, message.created_at)) {
+                                    DateSeparator(formatDay(message.created_at))
+                                }
+                                ChatBubble(
+                                    message = message,
+                                    mine = mine,
+                                    firstInGroup = !sameGroup(previous, message),
+                                    lastInGroup = !sameGroup(message, next),
+                                    onLongPress = {
+                                        clipboard.setText(AnnotatedString(message.message))
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                            }
                         }
-                    )
-                }
-            }
+                    }
 
-            ChatComposer(
-                draft = draft,
-                onDraftChange = { draft = it },
-                enabled = !pairCode.isNullOrBlank(),
-                onSend = {
-                    if (draft.isNotBlank() && !pairCode.isNullOrBlank()) {
-                        onSendMessage(draft.trim())
-                        draft = ""
-                        keyboardController?.hide()
-                    }
-                },
-                onHeart = {
-                    if (!pairCode.isNullOrBlank()) {
-                        onSendMessage("❤️")
-                        keyboardController?.hide()
+                    if (messages.isNotEmpty() && !isAtBottom) {
+                        LatestPill(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 18.dp, bottom = 10.dp),
+                            onClick = {
+                                scope.launch {
+                                    val distance = messages.lastIndex - listState.firstVisibleItemIndex
+                                    if (distance > 25) {
+                                        listState.scrollToItem(messages.lastIndex)
+                                    } else {
+                                        listState.animateScrollToItem(messages.lastIndex)
+                                    }
+                                }
+                            }
+                        )
                     }
                 }
-            )
+
+                ChatComposer(
+                    draft = draft,
+                    onDraftChange = { draft = it },
+                    enabled = !pairCode.isNullOrBlank(),
+                    onFocusChanged = onComposerFocusChanged,
+                    onSend = {
+                        if (draft.isNotBlank() && !pairCode.isNullOrBlank()) {
+                            onSendMessage(draft.trim())
+                            draft = ""
+                            keyboardController?.hide()
+                        }
+                    },
+                    onHeart = {
+                        if (!pairCode.isNullOrBlank()) {
+                            onSendMessage("❤️")
+                            keyboardController?.hide()
+                        }
+                    }
+                )
+            }
         }
     }
 }
 
-/* ------------------------------------------------------------------ top bar */
+/* ------------------------------------------------------------------ header */
 
 @Composable
-private fun ChatTopBar(partnerName: String, online: Boolean, lastSeen: String?) {
+private fun ChatHeader(partnerName: String, online: Boolean, lastSeen: String?) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .background(VelvetBar.copy(alpha = 0.92f))
+            .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.size(38.dp), contentAlignment = Alignment.Center) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(38.dp)
                     .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(listOf(PetalPrimary, PetalSecondary))
-                    )
+                    .background(Brush.linearGradient(listOf(RosePrimary, RoseLight)))
             )
             Box(
                 modifier = Modifier
-                    .size(37.dp)
+                    .size(32.dp)
                     .clip(CircleShape)
-                    .background(PetalCardBottom),
+                    .background(VelvetBar),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = partnerName.firstOrNull()?.uppercaseChar()?.toString() ?: "P",
                     style = MaterialTheme.typography.titleSmall.copy(
-                        fontSize = 16.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
                     ),
-                    color = PetalSecondary
+                    color = RoseLight
                 )
             }
-            PresenceBadge(
+            PresenceDot(
                 online = online,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 1.dp, bottom = 1.dp)
+                modifier = Modifier.align(Alignment.BottomEnd)
             )
         }
 
-        Spacer(modifier = Modifier.width(11.dp))
+        Spacer(modifier = Modifier.width(10.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = partnerName,
                 style = MaterialTheme.typography.titleSmall.copy(
                     fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.Bold
                 ),
-                color = MaterialTheme.colorScheme.onSurface,
+                color = Color(0xFFFDF2F8),
                 maxLines = 1
             )
             Text(
@@ -302,7 +323,8 @@ private fun ChatTopBar(partnerName: String, online: Boolean, lastSeen: String?) 
                     TimeUtils.lastSeenLabel(lastSeen).replaceFirstChar { it.uppercase() }
                 },
                 style = MaterialTheme.typography.labelSmall,
-                color = if (online) PetalEmerald else PetalOnSurfaceVariant
+                color = if (online) PetalEmerald else MutedRose,
+                maxLines = 1
             )
         }
 
@@ -310,28 +332,31 @@ private fun ChatTopBar(partnerName: String, online: Boolean, lastSeen: String?) 
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
-                .background(PetalPrimary.copy(alpha = 0.12f))
-                .border(1.dp, PetalPrimary.copy(alpha = 0.25f), RoundedCornerShape(50))
-                .padding(horizontal = 9.dp, vertical = 4.dp)
+                .background(RosePrimary.copy(alpha = 0.12f))
+                .border(1.dp, RosePrimary.copy(alpha = 0.28f), RoundedCornerShape(50))
+                .padding(horizontal = 8.dp, vertical = 4.dp)
         ) {
             Icon(
                 imageVector = Icons.Rounded.Lock,
                 contentDescription = null,
-                tint = PetalSecondary,
-                modifier = Modifier.size(12.dp)
+                tint = RoseLight,
+                modifier = Modifier.size(11.dp)
             )
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(3.dp))
             Text(
-                text = "Private Space",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = PetalSecondary
+                text = "End-to-End Private",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = RoseLight
             )
         }
     }
 }
 
 @Composable
-private fun PresenceBadge(online: Boolean, modifier: Modifier = Modifier) {
+private fun PresenceDot(online: Boolean, modifier: Modifier = Modifier) {
     val color = if (online) PetalEmerald else PetalOffline
     val transition = rememberInfiniteTransition(label = "chatPresence")
     val pulse by transition.animateFloat(
@@ -357,7 +382,7 @@ private fun PresenceBadge(online: Boolean, modifier: Modifier = Modifier) {
                 .size(9.dp)
                 .clip(CircleShape)
                 .background(color)
-                .border(1.5.dp, PetalCardBottom, CircleShape)
+                .border(1.5.dp, VelvetBar, CircleShape)
         )
     }
 }
@@ -375,14 +400,14 @@ private fun DateSeparator(label: String) {
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
-                .background(PetalCardBottom.copy(alpha = 0.75f))
-                .border(1.dp, PetalHairline.copy(alpha = 0.5f), RoundedCornerShape(50))
+                .background(VelvetBar.copy(alpha = 0.75f))
+                .border(1.dp, BarcodeBorder.copy(alpha = 0.5f), RoundedCornerShape(50))
                 .padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = PetalOnSurfaceVariant
+                color = MutedRose
             )
         }
     }
@@ -402,8 +427,8 @@ private fun ChatBubble(
     val shape = RoundedCornerShape(
         topStart = 20.dp,
         topEnd = 20.dp,
-        bottomStart = if (lastInGroup) (if (mine) 20.dp else 4.dp) else 6.dp,
-        bottomEnd = if (lastInGroup) (if (mine) 4.dp else 20.dp) else 6.dp
+        bottomStart = if (lastInGroup) (if (mine) 20.dp else 5.dp) else 5.dp,
+        bottomEnd = if (lastInGroup) (if (mine) 5.dp else 20.dp) else 5.dp
     )
 
     Row(
@@ -418,12 +443,10 @@ private fun ChatBubble(
                 .clip(shape)
                 .background(
                     if (mine) {
-                        Brush.linearGradient(
-                            listOf(Color(0xFFF43F5E), Color(0xFFBE123C))
-                        )
+                        Brush.linearGradient(listOf(RosePrimary, RoseDeep))
                     } else {
                         Brush.verticalGradient(
-                            listOf(Color(0xFF221627), Color(0xFF1B1220))
+                            listOf(ReceivedBubble, Color(0xFF1B1220))
                         )
                     }
                 )
@@ -431,17 +454,10 @@ private fun ChatBubble(
                     if (mine) {
                         Modifier
                     } else {
-                        Modifier.border(
-                            1.dp,
-                            Color(0xFF472944).copy(alpha = 0.7f),
-                            shape
-                        )
+                        Modifier.border(1.dp, BarcodeBorder.copy(alpha = 0.75f), shape)
                     }
                 )
-                .combinedClickable(
-                    onClick = {},
-                    onLongClick = onLongPress
-                )
+                .combinedClickable(onClick = {}, onLongClick = onLongPress)
         ) {
             Box {
                 Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)) {
@@ -451,7 +467,7 @@ private fun ChatBubble(
                             fontSize = 15.5.sp,
                             lineHeight = 21.sp
                         ),
-                        color = if (mine) PetalChatMineText else PetalChatTheirsText
+                        color = if (mine) Color.White else ReceivedText
                     )
                     Spacer(modifier = Modifier.height(3.dp))
                     Row(
@@ -461,13 +477,13 @@ private fun ChatBubble(
                         Text(
                             text = TimeUtils.clock(message.created_at),
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 9.5.sp,
+                                fontSize = 10.5.sp,
                                 fontFeatureSettings = "tnum"
                             ),
                             color = if (mine) {
-                                Color.White.copy(alpha = 0.78f)
+                                Color.White.copy(alpha = 0.62f)
                             } else {
-                                PetalOnSurfaceVariant
+                                MutedRose
                             }
                         )
                         if (mine) {
@@ -475,21 +491,22 @@ private fun ChatBubble(
                             Text(
                                 text = "✓✓",
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 9.5.sp,
+                                    fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold
                                 ),
-                                color = Color.White.copy(alpha = 0.82f)
+                                color = Color.White.copy(alpha = 0.78f)
                             )
                         }
                     }
                 }
                 if (mine) {
+                    // Subtle inner highlight along the top edge of the sent bubble.
                     Box(
                         modifier = Modifier
                             .matchParentSize()
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color.White.copy(alpha = 0.08f), Color.Transparent)
+                                    listOf(Color.White.copy(alpha = 0.09f), Color.Transparent)
                                 )
                             )
                     )
@@ -506,6 +523,7 @@ private fun ChatComposer(
     draft: String,
     onDraftChange: (String) -> Unit,
     enabled: Boolean,
+    onFocusChanged: (Boolean) -> Unit,
     onSend: () -> Unit,
     onHeart: () -> Unit
 ) {
@@ -515,72 +533,83 @@ private fun ChatComposer(
             .navigationBarsPadding()
             .padding(horizontal = 14.dp, vertical = 8.dp)
             .clip(RoundedCornerShape(28.dp))
-            .background(Color(0xFF1B1120))
-            .border(1.dp, Color(0xFF472944), RoundedCornerShape(28.dp))
-            .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+            .background(ComposerSurface)
+            .border(1.dp, BarcodeBorder, RoundedCornerShape(28.dp))
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.Bottom
     ) {
-        OutlinedTextField(
+        BasicTextField(
             value = draft,
             onValueChange = onDraftChange,
-            placeholder = {
-                Text(
-                    text = "Write something sweet…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = PetalOnSurfaceVariant
-                )
-            },
-            singleLine = false,
-            maxLines = 4,
-            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                color = MaterialTheme.colorScheme.onSurface
+            modifier = Modifier
+                .weight(1f)
+                .onFocusChanged { onFocusChanged(it.isFocused) },
+            textStyle = TextStyle(
+                color = ReceivedText,
+                fontSize = 15.sp,
+                lineHeight = 20.sp
             ),
+            cursorBrush = SolidColor(RosePrimary),
+            maxLines = 4,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
             keyboardActions = KeyboardActions(),
-            shape = RoundedCornerShape(24.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = Color.Transparent,
-                unfocusedBorderColor = Color.Transparent,
-                focusedContainerColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent
-            ),
-            modifier = Modifier.weight(1f)
+            decorationBox = { inner ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (draft.isEmpty()) {
+                        Text(
+                            text = "Write a message…",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 15.sp,
+                                color = MutedRose
+                            )
+                        )
+                    }
+                    inner()
+                }
+            }
         )
-        Spacer(modifier = Modifier.width(6.dp))
-        Crossfade(
+
+        Spacer(modifier = Modifier.width(8.dp))
+
+        AnimatedContent(
             targetState = draft.isNotBlank(),
-            animationSpec = tween(durationMillis = 180),
+            transitionSpec = {
+                (fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.7f))
+                    .togetherWith(fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.7f))
+                    .using(SizeTransform(clip = false))
+            },
             label = "composerAction"
         ) { typing ->
-            val actionModifier = Modifier
-                .size(42.dp)
-                .clip(CircleShape)
             if (typing) {
                 IconButton(
                     onClick = onSend,
                     enabled = enabled,
-                    modifier = actionModifier.background(
-                        Brush.linearGradient(listOf(PetalPrimary, Color(0xFFBE123C)))
-                    )
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(RosePrimary)
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Send,
                         contentDescription = "Send message",
                         tint = PetalOnPrimary,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             } else {
                 IconButton(
                     onClick = onHeart,
                     enabled = enabled,
-                    modifier = actionModifier.background(PetalPrimary.copy(alpha = 0.14f))
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(RosePrimary.copy(alpha = 0.14f))
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Favorite,
                         contentDescription = "Send a heart",
-                        tint = PetalSecondary,
-                        modifier = Modifier.size(20.dp)
+                        tint = RoseLight,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
@@ -588,81 +617,118 @@ private fun ChatComposer(
     }
 }
 
+/* ------------------------------------------------------------- misc pieces */
+
 @Composable
-private fun ScrollToBottomPill(modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun LatestPill(modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(50))
-            .background(PetalCardBottom.copy(alpha = 0.94f))
-            .border(1.dp, PetalHairline.copy(alpha = 0.7f), RoundedCornerShape(50))
+            .background(VelvetBar.copy(alpha = 0.94f))
+            .border(1.dp, BarcodeBorder.copy(alpha = 0.7f), RoundedCornerShape(50))
             .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = Icons.Rounded.KeyboardArrowDown,
-            contentDescription = "Scroll to latest",
-            tint = PetalSecondary,
-            modifier = Modifier.size(16.dp)
-        )
-        Spacer(modifier = Modifier.width(4.dp))
         Text(
-            text = "Latest",
-            style = MaterialTheme.typography.labelSmall,
-            color = PetalOnSurfaceVariant
+            text = "Latest ↓",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = RoseLight
         )
     }
 }
 
 @Composable
-private fun EmptyChat(pairCode: String?) {
+private fun EmptyChat(pairCode: String?, onStarter: (String) -> Unit) {
     Box(
         modifier = Modifier
-            .fillMaxWidth()
             .fillMaxSize()
-            .padding(horizontal = 32.dp),
+            .padding(horizontal = 28.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(
-                modifier = Modifier
-                    .size(58.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                PetalPrimary.copy(alpha = 0.20f),
-                                Color(0xFFBE123C).copy(alpha = 0.10f)
+            Box(modifier = Modifier.size(96.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .size(96.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(
+                                listOf(
+                                    RosePrimary.copy(alpha = 0.28f),
+                                    RoseDeep.copy(alpha = 0.10f),
+                                    Color.Transparent
+                                )
                             )
                         )
-                    )
-                    .border(1.dp, PetalPrimary.copy(alpha = 0.3f), RoundedCornerShape(20.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Favorite,
-                    contentDescription = null,
-                    tint = PetalSecondary,
-                    modifier = Modifier.size(27.dp)
                 )
+                Box(
+                    modifier = Modifier
+                        .size(62.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(RosePrimary.copy(alpha = 0.22f), RoseDeep.copy(alpha = 0.12f))
+                            )
+                        )
+                        .border(1.dp, RosePrimary.copy(alpha = 0.35f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Favorite,
+                        contentDescription = null,
+                        tint = RoseLight,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
             }
-            Spacer(modifier = Modifier.height(14.dp))
+
+            Spacer(modifier = Modifier.height(16.dp))
             Text(
-                text = "Your private space",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
+                text = "Your Private Space",
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold
+                ),
+                color = ReceivedText
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(5.dp))
             Text(
                 text = if (pairCode.isNullOrBlank()) {
-                    "Pair with your partner to start chatting."
+                    "Pair with your partner to start your conversation"
                 } else {
-                    "Say something sweet — only the two of you can see this."
+                    "Say something sweet to start your conversation"
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = PetalOnSurfaceVariant,
+                color = MutedRose,
                 textAlign = TextAlign.Center
             )
+
+            if (!pairCode.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(18.dp))
+                listOf(
+                    "Miss you ❤️",
+                    "What are you up to?",
+                    "Check your wallpaper ✨"
+                ).forEach { starter ->
+                    Box(
+                        modifier = Modifier
+                            .padding(vertical = 4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(RosePrimary.copy(alpha = 0.10f))
+                            .border(1.dp, RosePrimary.copy(alpha = 0.22f), RoundedCornerShape(50))
+                            .clickable { onStarter(starter) }
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = starter,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = RoseLight
+                        )
+                    }
+                }
+            }
         }
     }
 }
