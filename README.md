@@ -5,15 +5,16 @@ device activity (notifications, call logs, SMS and a daily screen-time overview)
 home & lock screen wallpapers in sync — in real time.
 
 Everything is built with **Kotlin**, **Jetpack Compose (Material 3)**, **Gradle Kotlin DSL**,
-**Coroutines / StateFlow** and the official **Supabase Kotlin SDK**.
+**Coroutines / StateFlow**, **Ktor** (direct PostgREST & Storage HTTP calls), and built-in **SQLite**
+for offline upload reliability.
 
 | | |
 |---|---|
 | Language | Kotlin 2.2.0 |
-| Build | Gradle 8.11.1 (wrapper), Android Gradle Plugin 8.9.2, JDK 17 |
-| UI | Jetpack Compose (BOM 2024.10.01), Material 3, dark mode first |
-| Architecture | MVVM (ViewModel + StateFlow), repository layer, background services |
-| Backend | Supabase Kotlin SDK 3.2.0 (PostgREST, Realtime, Storage) on Ktor 3.2.3 (Android engine) |
+| Build | Gradle 8.11.1, Android Gradle Plugin 8.9.2, JDK 17 |
+| UI | Jetpack Compose (BOM 2024.12.01), Material 3, dark mode first |
+| Architecture | MVVM (ViewModel + StateFlow), durable SQLite queue, background services |
+| Backend | Supabase PostgREST & Storage over Ktor 3.2.3 (Android engine) |
 | `minSdk` | 26 |
 | `targetSdk` / `compileSdk` | 35 |
 
@@ -22,13 +23,11 @@ Everything is built with **Kotlin**, **Jetpack Compose (Material 3)**, **Gradle 
 ## 1. Project layout
 
 ```
-pairsync-android/
-├── .github/workflows/build-apk.yml   # GitHub Actions: cloud APK build + artifact upload
+pair-sync/
+├── .github/workflows/build.yml       # GitHub Actions: debug + signed release APK build & release
 ├── build.gradle.kts                  # root plugin declaration (AGP, Kotlin, Compose, serialization)
 ├── settings.gradle.kts               # repositories + :app module
 ├── gradle.properties                 # android.useAndroidX=true, JVM args, caching
-├── gradle/wrapper/                   # Gradle 8.9 wrapper
-├── gradlew / gradlew.bat
 └── app/
     ├── build.gradle.kts              # SDK levels, BuildConfig fields, dependencies
     ├── proguard-rules.pro
@@ -36,36 +35,31 @@ pairsync-android/
         ├── AndroidManifest.xml
         ├── res/                      # icons, strings, theme, backup rules
         └── java/com/pairsync/app/
-            ├── MainActivity.kt       # hosts the Compose tree, locks on ON_START
+            ├── MainActivity.kt       # hosts Compose tree, locks on ON_START
             ├── PairSyncApp.kt        # Application: channels + device identity
             ├── data/
-            │   ├── local/            # AppPreferences (settings), PinStore (EncryptedSharedPreferences)
-            │   ├── model/            # @Serializable entities + UI models
-            │   └── remote/           # SupabaseProvider, PairRepository
-            ├── service/              # foreground service, collectors, observers, wallpaper, realtime
+            │   ├── local/            # AppPreferences, PinStore, OfflineActivityQueue
+            │   ├── model/            # UI models + secret letter queue logic
+            │   └── remote/           # SupabaseProvider, SupabaseRestApi
+            ├── service/              # foreground service, collectors, receivers, queue flusher, wallpaper
+            ├── update/               # InAppUpdateManager (GitHub Releases + Atom fallback)
             ├── ui/                   # ViewModel, theme, screens, components
-            └── util/                 # image compression, permissions, contacts, media, time
+            └── util/                 # image compression, permissions, contacts, deduper, secret auth, time
 ```
 
 ## 2. Build configuration
 
-`app/build.gradle.kts` exposes the Supabase credentials through `BuildConfig`:
+`app/build.gradle.kts` exposes Supabase credentials and optional secret-letter verifier values
+through `BuildConfig`:
 
-```kotlin
-buildFeatures {
-    compose = true
-    buildConfig = true
-}
-
-val supabaseUrl = System.getenv("SUPABASE_URL") ?: project.findProperty("SUPABASE_URL") ?: ""
-val supabaseAnonKey = System.getenv("SUPABASE_ANON_KEY") ?: project.findProperty("SUPABASE_ANON_KEY") ?: ""
-
-buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
-buildConfigField("String", "SUPABASE_ANON_KEY", "\"$supabaseAnonKey\"")
-```
+- `SUPABASE_URL`
+- `SUPABASE_ANON_KEY`
+- `SECRET_LETTER_SALT` (optional — enables the hidden composer when paired with the hash below)
+- `SECRET_LETTER_HASH` (optional — lowercase SHA-256 hex of `"<salt>:<passphrase>"`)
 
 Values are resolved from the environment first and from a Gradle property second, so the same
-project builds locally and in CI.
+project builds locally and in CI. If `SECRET_LETTER_SALT` or `SECRET_LETTER_HASH` is blank, the
+hidden trigger stays silently disabled.
 
 ### Local build
 
@@ -82,31 +76,58 @@ that Supabase is not configured.
 
 ## 3. GitHub Actions
 
-`.github/workflows/build-apk.yml` runs on every push to `main` and on manual dispatch:
+`.github/workflows/build.yml` runs on every push to `main` and on manual dispatch:
 
 1. `actions/checkout@v4`
 2. `actions/setup-java@v4` (temurin, JDK 17)
-3. `gradle/actions/setup-gradle@v4` + `chmod +x gradlew` (installs the wrapper when it is missing)
-4. `./gradlew assembleDebug` with `SUPABASE_URL` / `SUPABASE_ANON_KEY` taken from repository secrets
-5. `actions/upload-artifact@v4` uploads `app/build/outputs/apk/debug/app-debug.apk` as the
-   **PairSync-debug-apk** artifact
+3. `gradle/actions/setup-gradle@v4` + `chmod +x gradlew` (generates Gradle 8.11.1 wrapper if missing)
+4. `./gradlew assembleDebug` (and `./gradlew assembleRelease` + GitHub Release publish when signing secrets exist) with `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SECRET_LETTER_SALT`, and `SECRET_LETTER_HASH` from repository secrets
+5. Uploads debug/release APKs as workflow artifacts
 
-Add the two secrets under *Settings → Secrets and variables → Actions*.
+Add secrets under *Settings → Secrets and variables → Actions*.
 
 ## 4. Supabase schema
 
-The app expects the following tables (already created in the project):
+The app expects the following tables:
 
 | Table | Columns |
 |---|---|
 | `rooms` | `pair_code` (text PK), `user_a_id` (text), `user_b_id` (text) |
 | `device_status` | `user_id` (text PK), `pair_code`, `display_name`, `current_wallpaper_url`, `battery_level` (int), `is_charging` (bool), `app_usage_json` (jsonb), `last_seen` (timestamptz) |
 | `activity_feed` | `id` (bigint PK), `user_id`, `pair_code`, `type` (`notification` / `call` / `sms`), `title`, `body`, `timestamp` (timestamptz) |
+| `secret_letters` | `id` (bigint identity PK), `pair_code` (text), `sender_id` (text), `title` (text null), `body` (text), `signature` (text null), `created_at` (timestamptz), `updated_at` (timestamptz null) |
 
 Storage bucket: `wallpapers` (public).
 
-For instant wallpaper updates, add `device_status` to the `supabase_realtime` publication. If the
-table is not published, PairSync falls back to a 60 second poll, so remote wallpapers still arrive.
+To create the `secret_letters` table once in Supabase SQL Editor:
+
+```sql
+create table if not exists public.secret_letters (
+  id bigint generated always as identity primary key,
+  pair_code text not null,
+  sender_id text not null,
+  title text,
+  body text not null,
+  signature text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz
+);
+
+create index if not exists idx_secret_letters_pair_created
+  on public.secret_letters (pair_code, created_at asc, id asc);
+```
+
+To generate `SECRET_LETTER_SALT` and `SECRET_LETTER_HASH` locally (without committing your passphrase):
+
+```bash
+python3 - <<'PY'
+import getpass, hashlib, secrets
+salt = secrets.token_hex(16)
+pw = getpass.getpass("Passphrase: ").strip()
+print("SECRET_LETTER_SALT=", salt)
+print("SECRET_LETTER_HASH=", hashlib.sha256(f"{salt}:{pw}".encode("utf-8")).hexdigest())
+PY
+```
 
 ## 5. Features
 
@@ -149,17 +170,19 @@ plus the tip: *“If Notification or Usage access is greyed out on Android 13+, 
 ### Activity monitoring
 | Source | Implementation |
 |---|---|
-| Notifications | `SyncNotificationListenerService` (ignores system, ongoing and PairSync's own notifications) |
-| SMS | `SmsReceiver` (`SMS_RECEIVED`) + `SmsContentObserver` on `content://sms` |
-| Calls | `CallLogObserver` on `CallLog.Calls.CONTENT_URI` (incoming, outgoing, missed) |
+| Notifications | `SyncNotificationListenerService` (extracts `MessagingStyle`/`InboxStyle`, deduplicates, queues offline, rebinds on disconnect) |
+| SMS | `SmsBroadcastReceiver` (protected by `BROADCAST_SMS`) + `SmsContentObserver` + ID reconciliation via `ActivityHistorySyncer` |
+| Calls | `CallSmsReceiver` (`PHONE_STATE`) + `CallLogObserver` + ID reconciliation via `ActivityHistorySyncer` |
 | Usage & battery | `UsageStatsManager` (top 6 apps today) + `BatteryManager`, every 15 minutes and on app open |
 
-Every entry is written to `activity_feed` and can be paused individually.
+Every entry is durably queued in `OfflineActivityQueue` (SQLite) before upload and drained by
+`ActivityQueueFlusher` on sync ticks, app resume, and network recovery.
 
 ### Background reliability
-`SyncForegroundService` runs as a persistent `dataSync` foreground service. It keeps the presence
-heartbeat, the 15 minute usage collection, the wallpaper upload, the realtime subscription and the
-call/SMS observers alive. It is restarted after a reboot by `BootCompletedReceiver`.
+`SyncForegroundService` runs as a `dataSync` foreground service (with Android 15 `onTimeout()`
+handling). It keeps the presence heartbeat, usage collection, wallpaper sync, remote-wallpaper
+polling, connectivity recovery callback, and call/SMS observers alive, and restarts on reboot via
+`BootCompletedReceiver`.
 
 ### Controls
 * Disable all PairSync notifications (silent `IMPORTANCE_MIN` channel for the service).

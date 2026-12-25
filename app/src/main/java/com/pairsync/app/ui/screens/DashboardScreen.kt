@@ -1,5 +1,7 @@
 package com.pairsync.app.ui.screens
 
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -16,7 +18,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,11 +33,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
+import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -44,6 +48,7 @@ import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +58,8 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,13 +76,17 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
 import com.pairsync.app.data.model.ActivityFilter
+import com.pairsync.app.data.model.ActivityItem
+import com.pairsync.app.data.model.ActivityType
 import com.pairsync.app.data.model.AppUsageEntry
 import com.pairsync.app.data.model.DeviceSnapshot
 import com.pairsync.app.data.model.ViewMode
@@ -85,43 +96,40 @@ import com.pairsync.app.ui.components.ActivityFeedRow
 import com.pairsync.app.ui.components.SegmentedToggle
 import com.pairsync.app.ui.components.StatusDot
 import com.pairsync.app.ui.components.UpdateBanner
+import com.pairsync.app.ui.components.UpdateController
+import com.pairsync.app.ui.components.activityBadgeColor
 import com.pairsync.app.ui.theme.PetalBlush
-import com.pairsync.app.ui.theme.PetalCall
 import com.pairsync.app.ui.theme.PetalCardBottom
 import com.pairsync.app.ui.theme.PetalCardTop
+import com.pairsync.app.ui.theme.PetalCharging
 import com.pairsync.app.ui.theme.PetalEmerald
 import com.pairsync.app.ui.theme.PetalHairline
-import com.pairsync.app.ui.theme.PetalNotification
 import com.pairsync.app.ui.theme.PetalOffline
 import com.pairsync.app.ui.theme.PetalOnline
 import com.pairsync.app.ui.theme.PetalOnPrimary
 import com.pairsync.app.ui.theme.PetalOnSurfaceVariant
-import com.pairsync.app.ui.theme.PetalOutline
-import com.pairsync.app.ui.theme.PetalOutlineVariant
 import com.pairsync.app.ui.theme.PetalPrimary
 import com.pairsync.app.ui.theme.PetalRoseDeep
 import com.pairsync.app.ui.theme.PetalSecondary
-import com.pairsync.app.ui.theme.PetalSky
-import com.pairsync.app.ui.theme.PetalSms
-import com.pairsync.app.ui.theme.PetalSurface
 import com.pairsync.app.ui.theme.PetalSurfaceVariant
+import com.pairsync.app.util.Constants
 import com.pairsync.app.util.PairCode
 import com.pairsync.app.util.TimeUtils
 
-/** Tab destinations of the Petallock dashboard. */
+/** Tab destinations of the PairSync dashboard. */
 enum class DashboardTab(val label: String, val icon: ImageVector) {
     Overview("Overview", Icons.Rounded.Home),
     Activity("Activity", Icons.Rounded.Notifications)
 }
 
 /**
- * Petallock dashboard: a romantic dark rose-velvet overview of both phones and the shared
- * activity feed.
+ * PairSync dashboard: dark rose-velvet overview of both phones and the shared activity feed.
  */
 @Composable
 fun DashboardScreen(
     state: HomeUiState,
     tab: DashboardTab,
+    updateController: UpdateController,
     onTabChange: (DashboardTab) -> Unit,
     onViewModeChange: (ViewMode) -> Unit,
     onChangeWallpaper: () -> Unit,
@@ -129,6 +137,7 @@ fun DashboardScreen(
     onOpenControls: () -> Unit,
     onCreatePairCode: () -> Unit,
     onJoinPairCode: (String) -> Unit,
+    onUnpair: () -> Unit,
     onFilterChange: (ActivityFilter) -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier
@@ -136,11 +145,12 @@ fun DashboardScreen(
     val partner = state.partner
     val viewMode = state.viewMode
     val shownDevice = if (viewMode == ViewMode.PARTNER) partner else state.me
-    val partnerOnline = partner?.isOnline == true
     val context = LocalContext.current
 
-    // Reconcile calls/SMS by provider row id, so nothing that happened while the app was
-    // closed is lost.
+    BackHandler(enabled = tab != DashboardTab.Overview) {
+        onTabChange(DashboardTab.Overview)
+    }
+
     LaunchedEffect(state.pairCode) {
         if (!state.pairCode.isNullOrBlank()) {
             ActivityHistorySyncer.sync(context.applicationContext)
@@ -153,16 +163,17 @@ fun DashboardScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         PetalTopBar(
-            partner = partner,
             shownDevice = shownDevice,
-            online = partnerOnline,
+            viewMode = viewMode,
             configured = state.configured,
             hasPairCode = state.pairCode != null,
+            waitingForPartner = state.waitingForPartner,
             onOpenControls = onOpenControls,
             onRefresh = onRefresh
         )
 
         UpdateBanner(
+            controller = updateController,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
         )
 
@@ -179,6 +190,7 @@ fun DashboardScreen(
                     onDownloadWallpaper = onDownloadWallpaper,
                     onCreatePairCode = onCreatePairCode,
                     onJoinPairCode = onJoinPairCode,
+                    onUnpair = onUnpair,
                     onRefresh = onRefresh
                 )
 
@@ -201,14 +213,18 @@ fun DashboardScreen(
 
 @Composable
 private fun PetalTopBar(
-    partner: DeviceSnapshot?,
     shownDevice: DeviceSnapshot?,
-    online: Boolean,
+    viewMode: ViewMode,
     configured: Boolean,
     hasPairCode: Boolean,
+    waitingForPartner: Boolean,
     onOpenControls: () -> Unit,
     onRefresh: () -> Unit
 ) {
+    val online = shownDevice?.isOnline == true
+    val title = shownDevice?.displayName?.takeIf { it.isNotBlank() }
+        ?: if (viewMode == ViewMode.PARTNER) "Partner" else "My Phone"
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -226,7 +242,7 @@ private fun PetalTopBar(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 6.dp, top = 12.dp, bottom = 10.dp)
+                .padding(start = 20.dp, end = 4.dp, top = 12.dp, bottom = 10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StatusDot(
@@ -235,8 +251,7 @@ private fun PetalTopBar(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = partner?.displayName?.takeIf { it.isNotBlank() }
-                        ?: "Partner",
+                    text = title,
                     style = MaterialTheme.typography.titleLarge.copy(
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold
@@ -246,8 +261,10 @@ private fun PetalTopBar(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                BatteryPill(device = shownDevice)
-                IconButton(onClick = onRefresh, modifier = Modifier.size(40.dp)) {
+                if (hasPairCode && shownDevice != null) {
+                    BatteryPill(device = shownDevice)
+                }
+                IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "Refresh",
@@ -255,7 +272,7 @@ private fun PetalTopBar(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-                IconButton(onClick = onOpenControls, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onOpenControls, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Tune,
                         contentDescription = "Controls",
@@ -269,9 +286,9 @@ private fun PetalTopBar(
                 text = when {
                     !configured -> "Supabase is not configured"
                     !hasPairCode -> "Not paired yet"
-                    partner == null -> "Waiting for your partner"
+                    viewMode == ViewMode.PARTNER && waitingForPartner -> "Waiting for your partner to join"
                     online -> "Online now"
-                    else -> TimeUtils.lastSeenLabel(partner.lastSeen)
+                    else -> TimeUtils.lastSeenLabel(shownDevice?.lastSeen)
                         .replaceFirstChar { it.uppercase() }
                 },
                 style = MaterialTheme.typography.labelMedium,
@@ -283,30 +300,36 @@ private fun PetalTopBar(
 }
 
 @Composable
-private fun BatteryPill(device: DeviceSnapshot?) {
+private fun BatteryPill(device: DeviceSnapshot) {
+    val charging = device.isCharging
+    val accent = if (charging) PetalCharging else PetalPrimary
+    val textTint = if (charging) PetalCharging else PetalSecondary
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(PetalPrimary.copy(alpha = 0.16f))
-            .border(1.dp, PetalPrimary.copy(alpha = 0.35f), RoundedCornerShape(50))
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .background(accent.copy(alpha = 0.14f))
+            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(50))
+            .padding(horizontal = 9.dp, vertical = 4.dp)
     ) {
         Icon(
-            imageVector = if (device?.isCharging == true) {
+            imageVector = if (charging) {
                 Icons.Rounded.BatteryChargingFull
             } else {
                 Icons.Rounded.BatteryStd
             },
-            contentDescription = "Battery",
-            tint = PetalPrimary,
+            contentDescription = if (charging) "Charging battery" else "Battery",
+            tint = accent,
             modifier = Modifier.size(14.dp)
         )
         Text(
-            text = "⚡ ${device?.batteryLevel ?: 0}%",
-            style = MaterialTheme.typography.labelMedium,
+            text = "${device.batteryLevel}%",
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontFeatureSettings = "tnum"
+            ),
             fontWeight = FontWeight.SemiBold,
-            color = PetalSecondary,
+            color = textTint,
             modifier = Modifier.padding(start = 3.dp)
         )
     }
@@ -374,6 +397,7 @@ private fun PetalBottomBar(
 
 /* ----------------------------------------------------------------- overview */
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun OverviewTab(
     state: HomeUiState,
@@ -386,98 +410,99 @@ private fun OverviewTab(
     onDownloadWallpaper: () -> Unit,
     onCreatePairCode: () -> Unit,
     onJoinPairCode: (String) -> Unit,
+    onUnpair: () -> Unit,
     onRefresh: () -> Unit
 ) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+    PullToRefreshBox(
+        isRefreshing = state.refreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize()
     ) {
-        if (!state.configured) {
-            item(key = "config") {
-                PetalCard(modifier = Modifier.padding(horizontal = 20.dp)) {
-                    Text(
-                        text = "Supabase credentials are missing. Rebuild with SUPABASE_URL and SUPABASE_ANON_KEY to enable syncing.",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(14.dp)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            if (!state.configured) {
+                item(key = "config") {
+                    PetalCard(modifier = Modifier.padding(horizontal = 20.dp)) {
+                        Text(
+                            text = "Supabase credentials are missing. Rebuild with SUPABASE_URL and SUPABASE_ANON_KEY to enable syncing.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+            }
+
+            if (state.pairCode == null) {
+                item(key = "pairing") {
+                    PetalPairingPanel(
+                        state = state,
+                        onCreatePairCode = onCreatePairCode,
+                        onJoinPairCode = onJoinPairCode
+                    )
+                }
+                return@LazyColumn
+            }
+
+            if (state.waitingForPartner) {
+                item(key = "waiting-code") {
+                    WaitingForPartnerCard(
+                        pairCode = state.pairCode,
+                        onUnpair = onUnpair,
+                        modifier = Modifier.padding(horizontal = 20.dp)
                     )
                 }
             }
-        }
 
-        if (state.pairCode == null) {
-            item(key = "pairing") {
-                PetalPairingPanel(
-                    state = state,
-                    onCreatePairCode = onCreatePairCode,
-                    onJoinPairCode = onJoinPairCode
-                )
-            }
-            return@LazyColumn
-        }
-
-        item(key = "hero") {
-            PetalHeroCard(
-                partner = partner,
-                me = me,
-                viewMode = viewMode,
-                modifier = Modifier.padding(horizontal = 20.dp)
-            )
-        }
-
-        item(key = "switcher") {
-            Box(modifier = Modifier.padding(horizontal = 20.dp)) {
-                SegmentedToggle(
-                    options = ViewMode.entries.toList(),
-                    selected = viewMode,
-                    label = { it.label },
-                    onSelect = onViewModeChange
-                )
-            }
-        }
-
-        item(key = "wallpaper") {
-            PetalWallpaperCard(
-                partner = partner,
-                me = me,
-                viewMode = viewMode,
-                onChangeWallpaper = onChangeWallpaper,
-                onDownloadWallpaper = onDownloadWallpaper,
-                modifier = Modifier.padding(horizontal = 20.dp)
-            )
-        }
-
-        item(key = "apps") {
-            PetalTopAppsCard(
-                apps = shownDevice?.topApps.orEmpty(),
-                owner = shownDevice?.displayName?.takeIf { it.isNotBlank() }
-                    ?: if (viewMode == ViewMode.PARTNER) "Partner" else "My phone",
-                modifier = Modifier.padding(horizontal = 20.dp)
-            )
-        }
-
-        if (state.lastSyncError != null) {
-            item(key = "sync-error") {
-                Text(
-                    text = state.lastSyncError,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
+            item(key = "hero") {
+                PetalHeroCard(
+                    partner = partner,
+                    me = me,
+                    viewMode = viewMode,
                     modifier = Modifier.padding(horizontal = 20.dp)
                 )
             }
-        }
 
-        if (state.loading) {
-            item(key = "loading") {
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = PetalPrimary
+            item(key = "switcher") {
+                Box(modifier = Modifier.padding(horizontal = 20.dp)) {
+                    SegmentedToggle(
+                        options = ViewMode.entries.toList(),
+                        selected = viewMode,
+                        label = { it.label },
+                        onSelect = onViewModeChange
+                    )
+                }
+            }
+
+            item(key = "wallpaper") {
+                PetalWallpaperCard(
+                    partner = partner,
+                    me = me,
+                    viewMode = viewMode,
+                    onChangeWallpaper = onChangeWallpaper,
+                    onDownloadWallpaper = onDownloadWallpaper,
+                    modifier = Modifier.padding(horizontal = 20.dp)
+                )
+            }
+
+            item(key = "apps") {
+                PetalTopAppsCard(
+                    apps = shownDevice?.topApps.orEmpty(),
+                    owner = shownDevice?.displayName?.takeIf { it.isNotBlank() }
+                        ?: if (viewMode == ViewMode.PARTNER) "Partner" else "My phone",
+                    modifier = Modifier.padding(horizontal = 20.dp)
+                )
+            }
+
+            if (state.lastSyncError != null) {
+                item(key = "sync-error") {
+                    SyncErrorBanner(
+                        message = state.lastSyncError,
+                        onRetry = onRefresh,
+                        modifier = Modifier.padding(horizontal = 20.dp)
                     )
                 }
             }
@@ -485,11 +510,95 @@ private fun OverviewTab(
     }
 }
 
+@Composable
+private fun WaitingForPartnerCard(
+    pairCode: String,
+    onUnpair: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    PetalCard(modifier = modifier) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PulsingAuraDot(online = true)
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Waiting for your partner",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Share this code so they can join",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PetalOnSurfaceVariant
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(PetalPrimary.copy(alpha = 0.12f))
+                    .border(1.dp, PetalPrimary.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = pairCode,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 4.sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = PetalSecondary
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        copyPairCode(context, pairCode)
+                        Toast.makeText(context, "Pair code copied", Toast.LENGTH_SHORT).show()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PetalPrimary,
+                        contentColor = PetalOnPrimary
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f).height(44.dp)
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Copy", style = MaterialTheme.typography.labelMedium)
+                }
+                OutlinedButton(
+                    onClick = { sharePairCode(context, pairCode) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f).height(44.dp)
+                ) {
+                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Share", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            TextButton(
+                onClick = onUnpair,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            ) {
+                Text(
+                    text = "Cancel & enter a different code",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PetalOnSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
 /* --------------------------------------------------------------- hero card */
 
-/**
- * Flagship presence card: pulsing emerald/rose aura, live battery fill and a connection badge.
- */
 @Composable
 private fun PetalHeroCard(
     partner: DeviceSnapshot?,
@@ -580,14 +689,14 @@ private fun PetalHeroCard(
                         Icons.Rounded.BatteryStd
                     },
                     contentDescription = "Battery",
-                    tint = PetalSecondary,
+                    tint = if (device?.isCharging == true) PetalCharging else PetalSecondary,
                     modifier = Modifier.size(17.dp)
                 )
                 Spacer(modifier = Modifier.weight(1f))
                 Text(
                     text = if (device?.isCharging == true) "Charging" else "Battery",
                     style = MaterialTheme.typography.labelSmall,
-                    color = PetalOnSurfaceVariant
+                    color = if (device?.isCharging == true) PetalCharging else PetalOnSurfaceVariant
                 )
             }
 
@@ -638,7 +747,6 @@ private fun PetalHeroCard(
     }
 }
 
-/** Soft breathing aura around the presence dot. */
 @Composable
 private fun PulsingAuraDot(online: Boolean) {
     val color = if (online) PetalEmerald else PetalOffline
@@ -685,8 +793,8 @@ private fun PetalPairingPanel(
 ) {
     var joinCode by remember { mutableStateOf("") }
 
-    PetalCard(modifier = Modifier.padding(horizontal = 16.dp)) {
-        Column(modifier = Modifier.padding(16.dp)) {
+    PetalCard(modifier = Modifier.padding(horizontal = 20.dp)) {
+        Column(modifier = Modifier.padding(18.dp)) {
             Text(
                 text = "Pair your phones",
                 style = MaterialTheme.typography.titleMedium,
@@ -697,7 +805,7 @@ private fun PetalPairingPanel(
                 style = MaterialTheme.typography.labelMedium,
                 color = PetalOnSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             Button(
                 onClick = onCreatePairCode,
                 enabled = !state.loading,
@@ -705,12 +813,20 @@ private fun PetalPairingPanel(
                     containerColor = PetalPrimary,
                     contentColor = PetalOnPrimary
                 ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp)
             ) {
-                Text("Create pair code", style = MaterialTheme.typography.labelLarge)
+                if (state.loading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = PetalOnPrimary
+                    )
+                } else {
+                    Text("Create pair code", style = MaterialTheme.typography.labelLarge)
+                }
             }
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = joinCode,
@@ -718,17 +834,26 @@ private fun PetalPairingPanel(
                     singleLine = true,
                     label = { Text("Pair code") },
                     textStyle = MaterialTheme.typography.bodyMedium,
-                    keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 OutlinedButton(
                     onClick = { onJoinPairCode(joinCode) },
                     enabled = joinCode.length == 6 && !state.loading,
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.height(48.dp)
                 ) {
                     Text("Join", style = MaterialTheme.typography.labelMedium)
                 }
+            }
+            if (state.lastSyncError != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = state.lastSyncError,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
             }
         }
     }
@@ -751,7 +876,6 @@ private fun PetalWallpaperCard(
     val wallpaperUrl = device?.wallpaperUrl
     val caption = if (viewMode == ViewMode.PARTNER) "Partner's Live Screen" else "My Live Screen"
     var preview by remember { mutableStateOf(false) }
-    // Wallpapers can be private, so the preview stays hidden until the user explicitly asks.
     var isWallpaperVisible by rememberSaveable { mutableStateOf(false) }
 
     PetalCard(modifier = modifier) {
@@ -873,9 +997,7 @@ private fun PetalWallpaperCard(
                     }
                 }
             } else {
-                WallpaperHidden(
-                    onShow = { isWallpaperVisible = true }
-                )
+                WallpaperHidden(onShow = { isWallpaperVisible = true })
 
                 Spacer(modifier = Modifier.height(14.dp))
 
@@ -922,7 +1044,7 @@ private fun PetalWallpaperCard(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Show Wallpaper",
+                            text = "Show",
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1
                         )
@@ -957,6 +1079,7 @@ private fun PetalWallpaperCard(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(18.dp)
+                        .size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
@@ -987,7 +1110,6 @@ private fun PetalWallpaperCard(
 private fun wallpaperActionLabel(viewMode: ViewMode): String =
     if (viewMode == ViewMode.PARTNER) "Push Wallpaper" else "Set My Wallpaper"
 
-/** Frosted placeholder shown while the wallpaper preview is hidden. */
 @Composable
 private fun WallpaperHidden(onShow: () -> Unit) {
     Box(
@@ -1043,7 +1165,7 @@ private fun WallpaperHidden(onShow: () -> Unit) {
                     contentColor = PetalSecondary
                 ),
                 shape = RoundedCornerShape(50),
-                modifier = Modifier.height(38.dp)
+                modifier = Modifier.height(40.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Visibility,
@@ -1061,7 +1183,6 @@ private fun WallpaperHidden(onShow: () -> Unit) {
     }
 }
 
-/** 9:15 portrait wallpaper with a frosted caption pill and tap-to-expand preview. */
 @Composable
 private fun WallpaperPreview(
     wallpaperUrl: String?,
@@ -1070,6 +1191,10 @@ private fun WallpaperPreview(
     device: DeviceSnapshot?,
     onClick: () -> Unit
 ) {
+    var imageState by remember(wallpaperUrl) {
+        mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1084,8 +1209,41 @@ private fun WallpaperPreview(
                 model = wallpaperUrl,
                 contentDescription = "$label wallpaper",
                 contentScale = ContentScale.Crop,
+                onState = { imageState = it },
                 modifier = Modifier.fillMaxSize()
             )
+            when (imageState) {
+                is AsyncImagePainter.State.Loading -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = PetalPrimary,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+                is AsyncImagePainter.State.Error -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.BrokenImage,
+                            contentDescription = null,
+                            tint = PetalSecondary.copy(alpha = 0.7f),
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Could not load wallpaper",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PetalOnSurfaceVariant
+                        )
+                    }
+                }
+                else -> Unit
+            }
         } else {
             Column(
                 modifier = Modifier.fillMaxSize(),
@@ -1161,28 +1319,6 @@ private fun WallpaperPreview(
     }
 }
 
-@Composable
-private fun PetalMetaRow(label: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 1.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = PetalOnSurfaceVariant
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
-}
-
 /* ------------------------------------------------------- top apps card */
 
 @Composable
@@ -1191,7 +1327,7 @@ private fun PetalTopAppsCard(
     owner: String,
     modifier: Modifier = Modifier
 ) {
-    val visible = apps.sortedByDescending { it.minutes }.take(5)
+    val visible = apps.sortedByDescending { it.minutes }.take(Constants.TOP_APPS_COUNT)
     val maxMinutes = visible.firstOrNull()?.minutes?.coerceAtLeast(1) ?: 1
 
     PetalCard(modifier = modifier) {
@@ -1329,108 +1465,169 @@ private fun formatDuration(minutes: Int): String {
 
 /* -------------------------------------------------------------- activity */
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ActivityTab(
     state: HomeUiState,
     onFilterChange: (ActivityFilter) -> Unit,
     onRefresh: () -> Unit
 ) {
-    val filtered = state.activity.filter { state.filter.matches(it.type) }
+    val filtered = remember(state.activity, state.filter) {
+        state.activity.filter { state.filter.matches(it.type) }
+    }
     val counts = remember(state.activity) {
         ActivityFilter.entries.associateWith { filter ->
             state.activity.count { filter.matches(it.type) }
         }
     }
+    val grouped = remember(filtered) {
+        filtered.groupBy { TimeUtils.dayBucketLabel(it.timestamp) }
+    }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+    PullToRefreshBox(
+        isRefreshing = state.refreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize()
     ) {
-        item(key = "activity-header") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "Activity",
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "${filtered.size} moments shared with you",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = PetalOnSurfaceVariant
-                    )
-                }
-                IconButton(onClick = onRefresh, modifier = Modifier.size(38.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Refresh activity",
-                        tint = PetalOnSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
-
-        item(key = "filters") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ActivityFilter.entries.forEach { filter ->
-                    PetalChip(
-                        text = filter.label,
-                        count = counts[filter] ?: 0,
-                        selected = state.filter == filter,
-                        accent = filter.petalAccent(),
-                        onClick = { onFilterChange(filter) }
-                    )
-                }
-            }
-        }
-
-        if (filtered.isEmpty()) {
-            item(key = "empty") {
-                PetalCard(modifier = Modifier.padding(horizontal = 20.dp)) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Notifications,
-                            contentDescription = null,
-                            tint = PetalSecondary.copy(alpha = 0.6f),
-                            modifier = Modifier.size(26.dp)
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item(key = "activity-header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 6.dp, top = 10.dp, bottom = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
                         Text(
-                            text = "Nothing shared yet",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "Activity",
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${filtered.size} moments shared with you",
+                            style = MaterialTheme.typography.labelSmall,
                             color = PetalOnSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh activity",
+                            tint = PetalOnSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
             }
-        } else {
-            items(
-                items = filtered,
-                key = { "${it.id}-${it.timestamp}-${it.title}" }
-            ) { item ->
-                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    ActivityFeedRow(item)
+
+            item(key = "filters") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ActivityFilter.entries.forEach { filter ->
+                        PetalChip(
+                            text = filter.label,
+                            count = counts[filter] ?: 0,
+                            selected = state.filter == filter,
+                            accent = filter.petalAccent(),
+                            onClick = { onFilterChange(filter) }
+                        )
+                    }
                 }
+            }
+
+            if (state.lastSyncError != null) {
+                item(key = "activity-sync-error") {
+                    SyncErrorBanner(
+                        message = state.lastSyncError,
+                        onRetry = onRefresh,
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
+                }
+            }
+
+            if (filtered.isEmpty()) {
+                item(key = "empty") {
+                    PetalCard(modifier = Modifier.padding(horizontal = 20.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Notifications,
+                                contentDescription = null,
+                                tint = PetalSecondary.copy(alpha = 0.6f),
+                                modifier = Modifier.size(26.dp)
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Nothing shared yet",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PetalOnSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            } else {
+                grouped.forEach { (dayLabel, dayItems) ->
+                    item(key = "day-$dayLabel") {
+                        Text(
+                            text = dayLabel.uppercase(),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.9.sp
+                            ),
+                            color = PetalOnSurfaceVariant,
+                            modifier = Modifier.padding(start = 22.dp, top = 6.dp)
+                        )
+                    }
+                    items(
+                        items = dayItems,
+                        key = { it.id }
+                    ) { item: ActivityItem ->
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                            ActivityFeedRow(item)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SyncErrorBanner(
+    message: String,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    PetalCard(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = onRetry) {
+                Text("Retry", style = MaterialTheme.typography.labelSmall, color = PetalSecondary)
             }
         }
     }
@@ -1495,9 +1692,9 @@ private fun PetalChip(
 
 private fun ActivityFilter.petalAccent(): Color? = when (this) {
     ActivityFilter.ALL -> null
-    ActivityFilter.NOTIFICATIONS -> PetalNotification
-    ActivityFilter.CALLS -> PetalCall
-    ActivityFilter.SMS -> PetalSms
+    ActivityFilter.NOTIFICATIONS -> activityBadgeColor(ActivityType.NOTIFICATION)
+    ActivityFilter.CALLS -> activityBadgeColor(ActivityType.CALL)
+    ActivityFilter.SMS -> activityBadgeColor(ActivityType.SMS)
 }
 
 /* ------------------------------------------------------------ primitives */

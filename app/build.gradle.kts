@@ -60,17 +60,21 @@ android {
         applicationId = "com.pairsync.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.1.4"
+        versionCode = 18
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
 
         val supabaseUrl = resolveSecret("SUPABASE_URL")
         val supabaseAnonKey = resolveSecret("SUPABASE_ANON_KEY")
+        val secretLetterSalt = resolveSecret("SECRET_LETTER_SALT")
+        val secretLetterHash = resolveSecret("SECRET_LETTER_HASH")
 
         buildConfigField("String", "SUPABASE_URL", "\"${supabaseUrl.escapeForBuildConfig()}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${supabaseAnonKey.escapeForBuildConfig()}\"")
+        buildConfigField("String", "SECRET_LETTER_SALT", "\"${secretLetterSalt.escapeForBuildConfig()}\"")
+        buildConfigField("String", "SECRET_LETTER_HASH", "\"${secretLetterHash.escapeForBuildConfig()}\"")
     }
 
     signingConfigs {
@@ -149,13 +153,11 @@ dependencies {
     androidTestImplementation(composeBom)
 
     implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.core:core-splashscreen:1.0.1")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-service:2.8.7")
-    implementation("androidx.navigation:navigation-compose:2.8.4")
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
@@ -171,15 +173,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
 
-    val supabaseVersion = "3.2.0"
-    implementation("io.github.jan-tennert.supabase:postgrest-kt:$supabaseVersion")
-    implementation("io.github.jan-tennert.supabase:realtime-kt:$supabaseVersion")
-    implementation("io.github.jan-tennert.supabase:storage-kt:$supabaseVersion")
     // Ktor 3.2.0 shipped identifiers that cannot be dexed with the D8 version used by AGP,
     // therefore the whole Ktor stack is pinned to the patched 3.2.3 release.
     implementation("io.ktor:ktor-client-android:3.2.3")
     implementation("io.ktor:ktor-client-core:3.2.3")
-    implementation("io.ktor:ktor-client-websockets:3.2.3")
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

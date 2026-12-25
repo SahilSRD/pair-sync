@@ -83,13 +83,12 @@ class WallpaperSyncManager(
         val baseUrl = api.uploadWallpaper(fileName, bytes)
         val url = "$baseUrl?t=${System.currentTimeMillis()}"
 
-        // Persist before patching Supabase: the 5 second own-row poll would otherwise pick the
-        // freshly uploaded URL up and re-apply (and re-toast) the very same wallpaper.
+        val published = publishOwnWallpaperUrl(url, pairCode)
+        if (!published) return@withLock false
+
         preferences.setLastUploadedOwnWallpaperHash(hash)
         preferences.setLastAppliedWallpaperUrl(url)
         preferences.setLastAppliedRemoteWallpaper(url, ImageCompressor.signature(bitmap))
-
-        publishOwnWallpaperUrl(url, pairCode)
         true
     }
 
@@ -99,8 +98,7 @@ class WallpaperSyncManager(
     /**
      * Applies [bitmap] to this device's home/lock screen and immediately publishes the exact same
      * JPEG to Supabase, so "Set My Wallpaper" shows the identical image on the partner's app on
-     * every Android version. The local hash and applied URL are stored, which prevents the sync
-     * loops from uploading or re-applying the image again.
+     * every Android version.
      */
     suspend fun setOwnWallpaperAndPublish(bitmap: Bitmap): OwnWallpaperResult = uploadMutex.withLock {
         val scaled = scaleToFit(bitmap, MAX_OWN_WALLPAPER_WIDTH, MAX_OWN_WALLPAPER_HEIGHT)
@@ -121,23 +119,23 @@ class WallpaperSyncManager(
             ?: return@withLock OwnWallpaperResult(applied, null)
         val url = "$baseUrl?t=${System.currentTimeMillis()}"
 
+        val published = publishOwnWallpaperUrl(url, pairCode)
+        if (!published) return@withLock OwnWallpaperResult(applied, null)
+
         preferences.setLastUploadedOwnWallpaperHash(ImageCompressor.hash(bytes))
         preferences.setLastAppliedWallpaperUrl(url)
         preferences.setLastAppliedRemoteWallpaper(url, ImageCompressor.signature(scaled))
-
-        publishOwnWallpaperUrl(url, pairCode)
         OwnWallpaperResult(applied, url)
     }
 
     /**
-     * Applies a remote wallpaper URL to this device's home and lock screen.
+     * Applies a remote wallpaper URL pushed by the partner (`_remote.jpg` only).
      */
     suspend fun applyRemoteWallpaper(url: String): Boolean = applyRemoteUrl(url)
 
     /**
-     * Applies a remote wallpaper from a [DeviceStatusRow] (the local device row) if it differs
-     * from the last successfully applied URL. Used by the 5-second sync loop and the foreground
-     * service background loop.
+     * Applies a remote wallpaper from a [DeviceStatusRow] (the local device row) if it was pushed
+     * by the partner and differs from the last applied URL.
      */
     suspend fun applyRemoteWallpaperFromRow(row: DeviceStatusRow?): Boolean =
         applyRemoteUrl(row?.current_wallpaper_url.orEmpty())
@@ -145,6 +143,7 @@ class WallpaperSyncManager(
     /** Downloads, downsamples and applies [url], persisting it only after `setBitmap` succeeds. */
     private suspend fun applyRemoteUrl(url: String): Boolean = applyMutex.withLock {
         if (url.isBlank()) return@withLock false
+        if (!url.contains(Constants.REMOTE_WALLPAPER_SUFFIX)) return@withLock false
         if (!preferences.allowRemoteWallpaperControl) return@withLock false
         if (url == preferences.lastAppliedWallpaperUrl) return@withLock false
 
@@ -154,15 +153,16 @@ class WallpaperSyncManager(
 
             val applied = applyBitmapLocally(bitmap)
             if (applied) {
-                // Save only after setBitmap returned without throwing so a failed apply is retried.
                 preferences.setLastAppliedWallpaperUrl(url)
                 preferences.setLastAppliedRemoteWallpaper(url, ImageCompressor.signature(bitmap))
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context.applicationContext,
-                        "Partner updated your wallpaper",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                if (!preferences.mutedNotifications) {
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(
+                            context.applicationContext,
+                            "Partner updated your wallpaper",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             }
             applied
@@ -364,25 +364,34 @@ class WallpaperSyncManager(
      * Writes the wallpaper URL into the own status row. The row is created when it does not
      * exist yet so the very first upload is not lost.
      */
-    private suspend fun publishOwnWallpaperUrl(url: String, pairCode: String) {
-        val updated = api.updateWallpaperUrl(preferences.userId, url)
-        if (updated) return
+    private suspend fun publishOwnWallpaperUrl(url: String, pairCode: String): Boolean {
+        val updated = runCatching { api.updateWallpaperUrl(preferences.userId, url) }.getOrDefault(false)
+        if (updated) return true
+
+        val existing = runCatching { api.fetchDeviceStatusStrict(preferences.userId) }
+        if (existing.isFailure) return false
 
         val battery = UsageStatsCollector.readBattery(context)
-        runCatching {
-            api.upsertDeviceStatus(
-                DeviceStatusRow(
-                    user_id = preferences.userId,
-                    pair_code = pairCode,
-                    display_name = preferences.displayName,
-                    current_wallpaper_url = url,
-                    battery_level = battery.level,
-                    is_charging = battery.charging,
-                    app_usage_json = kotlinx.serialization.json.JsonArray(emptyList()),
-                    last_seen = Instant.now().toString()
-                )
-            )
-        }
+        val row = existing.getOrNull()?.copy(
+            pair_code = pairCode,
+            current_wallpaper_url = url,
+            battery_level = battery.level,
+            is_charging = battery.charging,
+            last_seen = Instant.now().toString()
+        ) ?: DeviceStatusRow(
+            user_id = preferences.userId,
+            pair_code = pairCode,
+            display_name = preferences.displayName,
+            current_wallpaper_url = url,
+            battery_level = battery.level,
+            is_charging = battery.charging,
+            app_usage_json = kotlinx.serialization.json.JsonArray(emptyList()),
+            last_seen = Instant.now().toString()
+        )
+        return runCatching {
+            api.upsertDeviceStatus(row)
+            true
+        }.getOrDefault(false)
     }
 
     private companion object {

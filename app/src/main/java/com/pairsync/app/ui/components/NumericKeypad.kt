@@ -25,6 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
@@ -64,7 +66,7 @@ fun PinDots(
     }
 }
 
-/** Compact numeric keypad used by the lock and setup screens. */
+/** Compact numeric keypad used by the lock and setup screens with haptic feedback. */
 @Composable
 fun NumericKeypad(
     onDigit: (String) -> Unit,
@@ -125,6 +127,7 @@ private fun KeypadKey(
     onClick: () -> Unit,
     content: @Composable () -> Unit
 ) {
+    val haptics = LocalHapticFeedback.current
     Box(
         modifier = modifier
             .clip(CircleShape)
@@ -136,7 +139,10 @@ private fun KeypadKey(
                 color = MaterialTheme.colorScheme.outlineVariant,
                 shape = CircleShape
             )
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(enabled = enabled) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            },
         contentAlignment = Alignment.Center
     ) {
         content()

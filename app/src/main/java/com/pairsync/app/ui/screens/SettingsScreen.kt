@@ -1,5 +1,8 @@
 package com.pairsync.app.ui.screens
 
+import android.Manifest
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -10,14 +13,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -31,6 +36,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,17 +54,22 @@ import com.pairsync.app.ui.components.PermissionChecklist
 import com.pairsync.app.ui.components.PermissionEntry
 import com.pairsync.app.ui.components.SectionTitle
 import com.pairsync.app.ui.components.ThinDivider
+import com.pairsync.app.ui.components.UpdateController
 import com.pairsync.app.ui.components.UpdateSettingsRow
 import com.pairsync.app.util.PermissionUtils
 
 /**
- * Controls screen: notification privacy, granular sharing switches, PIN management, unpairing
- * and a shortcut to the Android permission screens.
+ * Controls screen: pair code copy/share, notification preferences, sharing switches, PIN
+ * management, unpairing, shared update controller (with stealth 7-tap version trigger), and the
+ * Android permission checklist.
  */
 @Composable
 fun SettingsScreen(
     settings: SharingSettings,
     state: HomeUiState,
+    updateController: UpdateController,
+    isSecretFeatureConfigured: Boolean,
+    onSecretTriggerUnlocked: () -> Unit,
     onMutedChange: (Boolean) -> Unit,
     onShareNotificationsChange: (Boolean) -> Unit,
     onShareCallsChange: (Boolean) -> Unit,
@@ -72,13 +84,17 @@ fun SettingsScreen(
     val context = LocalContext.current
     var showPinDialog by remember { mutableStateOf(false) }
     var showUnpairDialog by remember { mutableStateOf(false) }
-    var refreshToken by remember { mutableStateOf(0) }
+    var refreshToken by remember { mutableIntStateOf(0) }
+
+    // Stealth 7-quick-tap detector on the version subtitle (no visual hint or ripple).
+    var tapCount by remember { mutableIntStateOf(0) }
+    var lastTapMs by remember { mutableLongStateOf(0L) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { refreshToken++ }
 
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+    val singlePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { refreshToken++ }
 
@@ -87,23 +103,26 @@ fun SettingsScreen(
         onPauseOrDispose { }
     }
 
+    BackHandler(onBack = onBack)
+
     Column(
         modifier = modifier
             .fillMaxSize()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp)
-                .padding(start = 8.dp, end = 12.dp),
+                .padding(start = 6.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
+            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.ArrowBack,
                     contentDescription = "Back",
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
             Text(text = "Controls", style = MaterialTheme.typography.titleMedium)
@@ -112,11 +131,44 @@ fun SettingsScreen(
         SectionTitle(text = "Pair")
         CompactCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
             Column(modifier = Modifier.padding(16.dp)) {
-                SettingRow(
-                    title = "Pair code",
-                    description = state.pairCode ?: "Not paired",
-                    trailing = null
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "Pair code", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            text = state.pairCode ?: "Not paired",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (!state.pairCode.isNullOrBlank()) {
+                        IconButton(
+                            onClick = {
+                                copyPairCode(context, state.pairCode)
+                                Toast.makeText(context, "Pair code copied", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = "Copy pair code",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { sharePairCode(context, state.pairCode) },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = "Share pair code",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
                 ThinDivider(modifier = Modifier.padding(vertical = 4.dp))
                 SettingRow(
                     title = "Partner",
@@ -130,8 +182,8 @@ fun SettingsScreen(
         CompactCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 ToggleRow(
-                    title = "Disable PairSync notifications",
-                    description = "Mutes the status notification and every local alert",
+                    title = "Silence PairSync alerts",
+                    description = "Uses the minimal status channel and silences wallpaper update toasts",
                     checked = settings.mutedNotifications,
                     onCheckedChange = onMutedChange
                 )
@@ -155,7 +207,7 @@ fun SettingsScreen(
                 )
                 ToggleRow(
                     title = "SMS",
-                    description = "Share incoming text messages",
+                    description = "Share incoming and sent text messages",
                     checked = settings.shareSms,
                     onCheckedChange = onShareSmsChange
                 )
@@ -177,9 +229,17 @@ fun SettingsScreen(
         SectionTitle(text = "Security")
         CompactCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
             Column(modifier = Modifier.padding(16.dp)) {
+                if (state.pinUsingFallbackStorage) {
+                    Text(
+                        text = "Android Keystore is unavailable on this device; PIN hash is stored in private app storage.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(bottom = 10.dp)
+                    )
+                }
                 OutlinedButton(
                     onClick = { showPinDialog = true },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
                     Text("Change PIN", style = MaterialTheme.typography.labelLarge)
                 }
@@ -190,7 +250,7 @@ fun SettingsScreen(
                         containerColor = MaterialTheme.colorScheme.errorContainer,
                         contentColor = MaterialTheme.colorScheme.onErrorContainer
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
                     Text("Unpair device", style = MaterialTheme.typography.labelLarge)
                 }
@@ -200,7 +260,24 @@ fun SettingsScreen(
         SectionTitle(text = "App updates")
         CompactCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
             Column(modifier = Modifier.padding(16.dp)) {
-                UpdateSettingsRow()
+                UpdateSettingsRow(
+                    controller = updateController,
+                    onVersionTap = {
+                        if (!isSecretFeatureConfigured) return@UpdateSettingsRow
+                        val now = System.currentTimeMillis()
+                        if (now - lastTapMs > SECRET_TAP_RESET_MS) {
+                            tapCount = 1
+                        } else {
+                            tapCount += 1
+                        }
+                        lastTapMs = now
+                        if (tapCount >= SECRET_TAP_TARGET) {
+                            tapCount = 0
+                            lastTapMs = 0L
+                            onSecretTriggerUnlocked()
+                        }
+                    }
+                )
             }
         }
 
@@ -233,6 +310,13 @@ fun SettingsScreen(
                             onAction = { permissionLauncher.launch(PermissionUtils.ACTIVITY_RUNTIME_PERMISSIONS) }
                         ),
                         PermissionEntry(
+                            title = "Contacts (optional)",
+                            description = "Shows real contact names for calls and SMS",
+                            granted = PermissionUtils.hasContactsAccess(context),
+                            actionLabel = "Grant",
+                            onAction = { singlePermissionLauncher.launch(Manifest.permission.READ_CONTACTS) }
+                        ),
+                        PermissionEntry(
                             title = "Photos & storage",
                             description = "Lets PairSync read and publish your live wallpaper",
                             granted = PermissionUtils.hasMediaImagesAccess(context),
@@ -262,7 +346,7 @@ fun SettingsScreen(
                             actionLabel = "Grant",
                             onAction = {
                                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                                    notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                    singlePermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 }
                             }
                         )
@@ -320,7 +404,7 @@ private fun SettingRow(
     trailing: String?
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -348,7 +432,7 @@ private fun ToggleRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 5.dp),
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -437,3 +521,6 @@ private fun ChangePinDialog(
         }
     )
 }
+
+private const val SECRET_TAP_TARGET = 7
+private const val SECRET_TAP_RESET_MS = 3_000L

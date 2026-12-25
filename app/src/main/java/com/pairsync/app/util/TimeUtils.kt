@@ -52,10 +52,24 @@ object TimeUtils {
         }
     }
 
-    /** True when the timestamp is recent enough to be considered online. */
+    /** True when the timestamp is recent enough to be considered online (tolerating minor clock skew). */
     fun isOnline(value: String?, now: Instant = Instant.now()): Boolean {
         val instant = parseIso(value) ?: return false
-        return Duration.between(instant, now).toMillis() in 0..Constants.ONLINE_WINDOW_MS
+        val diffMs = Duration.between(instant, now).toMillis()
+        return diffMs in -FORWARD_SKEW_TOLERANCE_MS..Constants.ONLINE_WINDOW_MS
+    }
+
+    /** Human-readable day header (`Today`, `Yesterday`, or `d MMM yyyy`) for Activity feed grouping. */
+    fun dayBucketLabel(value: String?, now: Instant = Instant.now()): String {
+        val instant = parseIso(value) ?: return "Earlier"
+        val zone = ZoneId.systemDefault()
+        val targetDate = instant.atZone(zone).toLocalDate()
+        val today = now.atZone(zone).toLocalDate()
+        return when (targetDate) {
+            today -> "Today"
+            today.minusDays(1) -> "Yesterday"
+            else -> DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault()).format(targetDate)
+        }
     }
 
     /** Absolute clock time of an ISO timestamp, e.g. `14:32`. */
@@ -69,4 +83,6 @@ object TimeUtils {
         val instant = parseIso(value) ?: return ""
         return fullFormatter.format(instant.atZone(ZoneId.systemDefault()))
     }
+
+    private const val FORWARD_SKEW_TOLERANCE_MS = 60_000L
 }

@@ -1,9 +1,7 @@
 package com.pairsync.app.data.remote
 
-import android.content.Context
 import com.pairsync.app.BuildConfig
 import com.pairsync.app.PairSyncApp
-import io.ktor.client.engine.android.Android
 
 /**
  * Owns the Supabase REST client used by the whole application.

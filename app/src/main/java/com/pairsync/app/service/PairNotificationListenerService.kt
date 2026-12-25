@@ -1,13 +1,17 @@
 package com.pairsync.app.service
 
 import android.app.Notification
+import android.app.Person
+import android.content.ComponentName
+import android.os.Build
+import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.util.Log
 import com.pairsync.app.data.local.AppPreferences
 import com.pairsync.app.data.model.ActivityType
-import com.pairsync.app.data.remote.ActivityInsertRow
-import com.pairsync.app.data.remote.SupabaseProvider
 import com.pairsync.app.util.ContactResolver
+import com.pairsync.app.util.NotificationDeduper
 import com.pairsync.app.util.SystemPackages
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,14 +20,28 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Captures notifications from other apps and publishes them into the shared activity feed.
- *
- * Pairing data is read straight from [AppPreferences] instead of relying on ViewModel state so
- * the service keeps working when the UI process is not alive.
+ * Captures notifications from other apps, extracts rich MessagingStyle / InboxStyle text,
+ * deduplicates repeated updates, persists them to the durable SQLite queue, and triggers upload.
  */
 open class PairNotificationListenerService : NotificationListenerService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val recentNotifications = NotificationDeduper.RecentKeyCache(windowMs = 90_000L)
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        scope.launch {
+            ActivityQueueFlusher.flushActivities(applicationContext)
+        }
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        Log.w(TAG, "Notification listener disconnected; requesting rebind")
+        runCatching {
+            requestRebind(ComponentName(this, SyncNotificationListenerService::class.java))
+        }
+    }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val status = sbn ?: return
@@ -43,43 +61,109 @@ open class PairNotificationListenerService : NotificationListenerService() {
         if (SystemPackages.shouldIgnore(this, packageName)) return
 
         val extras = notification.extras ?: return
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
-        val bigTitle = extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()?.trim().orEmpty()
-        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
-        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
-
-        val resolvedTitle = bigTitle.ifBlank { title }
-        val resolvedText = bigText.ifBlank { text }
+        val (resolvedTitle, resolvedText) = extractTitleAndBody(notification, extras)
         if (resolvedTitle.isBlank() && resolvedText.isBlank()) return
 
         val preferences = AppPreferences(this)
         if (!preferences.isSharingEnabled(ActivityType.NOTIFICATION)) return
-        val pairCode = preferences.pairCode ?: return
-        if (pairCode.isBlank()) return
+        val pairCode = preferences.pairCode?.takeIf { it.isNotBlank() } ?: return
 
-        val api = SupabaseProvider.restOrNull() ?: return
-        val myUserId = preferences.userId
         val appName = ContactResolver.resolveAppName(this, packageName)
         val headline = if (resolvedTitle.isBlank()) appName else "$appName · $resolvedTitle"
-        val body = resolvedText
+        val body = resolvedText.trim()
 
-        scope.launch {
-            runCatching {
-                api.insertActivity(
-                    ActivityInsertRow(
-                        user_id = myUserId,
-                        pair_code = pairCode,
-                        type = ActivityType.NOTIFICATION.wire,
-                        title = headline.trim(),
-                        body = body.trim()
-                    )
-                )
-            }
+        val fingerprint = NotificationDeduper.notificationFingerprint(packageName, headline, body)
+        if (!recentNotifications.markIfNew(fingerprint)) return
+
+        val queued = ActivityLogger.log(
+            context = this,
+            type = ActivityType.NOTIFICATION,
+            title = headline.trim(),
+            body = body,
+            dedupeKey = fingerprint
+        )
+        if (!queued) {
+            recentNotifications.forget(fingerprint)
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractTitleAndBody(notification: Notification, extras: Bundle): Pair<String, String> {
+        val convTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
+            ?.toString()?.trim().orEmpty()
+        val bigTitle = extras.getCharSequence(Notification.EXTRA_TITLE_BIG)
+            ?.toString()?.trim().orEmpty()
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)
+            ?.toString()?.trim().orEmpty()
+        val resolvedTitle = convTitle.ifBlank { bigTitle.ifBlank { title } }
+
+        // 1. Prefer MessagingStyle messages (WhatsApp, Telegram, Messages, Signal, etc.)
+        val messagesText = extractMessagingStyleText(extras)
+        if (messagesText.isNotBlank()) {
+            return resolvedTitle to messagesText
+        }
+
+        // 2. Standard expanded/collapsed text.
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
+            ?.toString()?.trim().orEmpty()
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)
+            ?.toString()?.trim().orEmpty()
+        if (bigText.isNotBlank() || text.isNotBlank()) {
+            return resolvedTitle to bigText.ifBlank { text }
+        }
+
+        // 3. InboxStyle lines (multi-message summaries).
+        val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.mapNotNull { it?.toString()?.trim()?.takeIf { line -> line.isNotBlank() } }
+            .orEmpty()
+        if (lines.isNotEmpty()) {
+            val summary = lines.takeLast(3).joinToString("\n")
+            return resolvedTitle to summary
+        }
+
+        // 4. Legacy ticker fallback.
+        val ticker = notification.tickerText?.toString()?.trim().orEmpty()
+        return resolvedTitle to ticker
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractMessagingStyleText(extras: Bundle): String {
+        val parcelables = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            extras.getParcelableArray(Notification.EXTRA_MESSAGES, Bundle::class.java)
+        } else {
+            extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+                ?.mapNotNull { it as? Bundle }
+                ?.toTypedArray()
+        } ?: return ""
+
+        if (parcelables.isEmpty()) return ""
+        val formatted = parcelables.mapNotNull { bundle ->
+            val messageText = bundle.getCharSequence("text")?.toString()?.trim().orEmpty()
+            if (messageText.isBlank()) return@mapNotNull null
+
+            val sender = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val person = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    bundle.getParcelable("sender_person", Person::class.java)
+                } else {
+                    bundle.getParcelable("sender_person") as? Person
+                }
+                person?.name?.toString()?.trim()
+                    ?: bundle.getCharSequence("sender")?.toString()?.trim()
+            } else {
+                bundle.getCharSequence("sender")?.toString()?.trim()
+            }.orEmpty()
+
+            if (sender.isNotBlank()) "$sender: $messageText" else messageText
+        }
+        return formatted.takeLast(3).joinToString("\n")
     }
 
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val TAG = "PairNotifListener"
     }
 }

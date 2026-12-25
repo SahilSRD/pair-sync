@@ -5,12 +5,10 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.CallLog
 import android.provider.Telephony
-import android.util.Log
 import androidx.core.content.ContextCompat
 import com.pairsync.app.data.local.AppPreferences
+import com.pairsync.app.data.local.OfflineActivityQueue
 import com.pairsync.app.data.model.ActivityType
-import com.pairsync.app.data.remote.ActivityInsertRow
-import com.pairsync.app.data.remote.SupabaseProvider
 import com.pairsync.app.util.ContactResolver
 import com.pairsync.app.util.PermissionUtils
 import kotlinx.coroutines.Dispatchers
@@ -19,36 +17,30 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * Permanent call/SMS reconciliation for the shared activity feed.
+ * Call/SMS reconciliation backed by provider `_id` cursors and [OfflineActivityQueue].
  *
- * Rows are tracked by their provider `_id` instead of their timestamp: `_id` is monotonic on
- * AOSP, Samsung, ColorOS and every other OEM, while `date` can be rewritten by backups, clock
- * changes or SMS restore tools. That means a row can never be skipped and never be inserted
- * twice.
- *
- * The first pass backfills the latest [INITIAL_ROWS] rows chronologically; every later pass only
- * reads `_id > lastSyncedId`, so calls and texts that arrive while the app is closed are picked
- * up within 15 seconds of the service (or on the next app start).
+ * Cursors only advance after rows are durably written to SQLite, so transient network outages,
+ * Doze mode, or process death never skip or lose calls or text messages. Flushing to Supabase
+ * happens outside [syncMutex] so slow connections never stall local reconciliation.
  */
 object ActivityHistorySyncer {
 
     private const val INITIAL_ROWS = 15
-
-    /** Serialises reconciliation passes so the 15s loop, receiver and observers never race. */
     private val syncMutex = Mutex()
 
-    /** Reconciles both providers. Safe to call concurrently; passes are serialised. */
+    /** Reconciles both providers locally, then drains the durable upload queue. */
     suspend fun sync(context: Context): Unit = withContext(Dispatchers.IO) {
-        syncMutex.withLock { syncLocked(context.applicationContext) }
+        val appContext = context.applicationContext
+        syncMutex.withLock { syncLocked(appContext) }
+        ActivityQueueFlusher.flushActivities(appContext)
+        ActivityQueueFlusher.flushLetterDeletes(appContext)
     }
 
-    /** Alias used by the telephony receiver after the dialer finished writing the call row. */
+    /** Alias used by receivers after a call or SMS arrives. */
     suspend fun syncNow(context: Context) = sync(context)
 
-    private suspend fun syncLocked(appContext: Context) {
+    private fun syncLocked(appContext: Context) {
         val preferences = AppPreferences(appContext)
-        // Do not advance the cursors before the device is paired, otherwise the history would be
-        // consumed while there is nowhere to publish it.
         if (preferences.pairCode.isNullOrBlank()) return
 
         if (PermissionUtils.hasCallLogAccess(appContext)) {
@@ -61,9 +53,7 @@ object ActivityHistorySyncer {
 
     /* ------------------------------------------------------------------ calls */
 
-    private suspend fun syncCalls(context: Context, preferences: AppPreferences) {
-        // Never touch the cursor before READ_CALL_LOG is actually granted: a failed query used
-        // to leave an unusable saved id behind and stalled call syncing forever.
+    private fun syncCalls(context: Context, preferences: AppPreferences) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALL_LOG) !=
             PackageManager.PERMISSION_GRANTED
         ) {
@@ -74,13 +64,7 @@ object ActivityHistorySyncer {
         val initial = lastId < 0L
         val selection = if (initial) null else "${CallLog.Calls._ID} > ?"
         val selectionArgs = if (initial) null else arrayOf(lastId.toString())
-        // Never embed "LIMIT" in sortOrder: strict providers (AOSP Android 11+) throw
-        // "Invalid token LIMIT". Read at most INITIAL_ROWS rows from the cursor instead.
-        val sortOrder = if (initial) {
-            "${CallLog.Calls._ID} DESC"
-        } else {
-            "${CallLog.Calls._ID} ASC"
-        }
+        val sortOrder = if (initial) "${CallLog.Calls._ID} DESC" else "${CallLog.Calls._ID} ASC"
 
         val projection = arrayOf(
             CallLog.Calls._ID,
@@ -125,42 +109,32 @@ object ActivityHistorySyncer {
         if (rows.isEmpty()) return
 
         val pairCode = preferences.pairCode?.takeIf { it.isNotBlank() } ?: return
-        val api = SupabaseProvider.restOrNull() ?: return
-        val initialRows = if (initial) rows.sortedBy { it.id } else rows.sortedBy { it.id }
+        val queue = OfflineActivityQueue.get(context)
         val sharing = preferences.isSharingEnabled(ActivityType.CALL)
 
-        for (row in initialRows) {
+        for (row in rows.sortedBy { it.id }) {
             if (row.id <= lastId) continue
-
             if (!sharing) {
-                // Sharing is off: consume the row without publishing so re-enabling sharing does
-                // not flood the feed with old calls.
                 preferences.setLastSyncedCallId(row.id)
                 continue
             }
 
-            val nameOrNumber = row.cachedName
-                .takeIf { it.isNotBlank() }
-                ?: row.number.takeIf { it.isNotBlank() }
+            val nameOrNumber = row.cachedName.takeIf { it.isNotBlank() }
                 ?: ContactResolver.resolvePhoneNumber(context, row.number)
             val title = "${callLabel(row.type)}: $nameOrNumber"
             val body = "Duration: ${formatDuration(row.durationSeconds)}"
 
-            try {
-                api.insertActivity(
-                    ActivityInsertRow(
-                        user_id = preferences.userId,
-                        pair_code = pairCode,
-                        type = ActivityType.CALL.wire,
-                        title = title,
-                        body = body
-                    )
-                )
-                // Advance only after a successful insert: a transient network failure retries the
-                // same rows on the next pass instead of skipping them forever.
+            val queued = queue.enqueueActivity(
+                userId = preferences.userId,
+                pairCode = pairCode,
+                type = ActivityType.CALL.wire,
+                title = title,
+                body = body,
+                dedupeKey = "call_id:${row.id}"
+            )
+            if (queued) {
                 preferences.setLastSyncedCallId(row.id)
-            } catch (error: Exception) {
-                Log.w(TAG, "Call ${row.id} not published, will retry", error)
+            } else {
                 return
             }
         }
@@ -175,12 +149,7 @@ object ActivityHistorySyncer {
             "OR ${Telephony.Sms.TYPE} = ${Telephony.Sms.MESSAGE_TYPE_SENT})"
         val selection = if (initial) typeFilter else "$typeFilter AND ${Telephony.Sms._ID} > ?"
         val selectionArgs = if (initial) null else arrayOf(lastId.toString())
-        // See syncCalls(): no LIMIT inside sortOrder on strict AOSP providers.
-        val sortOrder = if (initial) {
-            "${Telephony.Sms._ID} DESC"
-        } else {
-            "${Telephony.Sms._ID} ASC"
-        }
+        val sortOrder = if (initial) "${Telephony.Sms._ID} DESC" else "${Telephony.Sms._ID} ASC"
 
         val projection = arrayOf(
             Telephony.Sms._ID,
@@ -221,35 +190,45 @@ object ActivityHistorySyncer {
 
         if (rows.isEmpty()) return
 
-        val chronological = if (initial) rows.sortedBy { it.id } else rows.sortedBy { it.id }
+        val pairCode = preferences.pairCode?.takeIf { it.isNotBlank() } ?: return
+        val queue = OfflineActivityQueue.get(context)
         val sharing = preferences.isSharingEnabled(ActivityType.SMS)
-        var highest = lastId
 
-        chronological.forEach { row ->
-            if (row.id > highest) highest = row.id
-            if (!sharing || row.id <= lastId) return@forEach
-            if (row.body.isBlank()) return@forEach
-
-            val address = row.address.ifBlank { "Unknown" }
-            val title = if (row.type == Telephony.Sms.MESSAGE_TYPE_SENT) {
-                "To: $address"
-            } else {
-                "From: $address"
+        for (row in rows.sortedBy { it.id }) {
+            if (row.id <= lastId) continue
+            if (!sharing || row.body.isBlank()) {
+                preferences.setLastSyncedSmsId(row.id)
+                continue
             }
 
-            ActivityLogger.log(
-                context = context,
-                type = ActivityType.SMS,
+            // Skip only if SmsBroadcastReceiver already durably queued this exact SMS.
+            if (row.type == Telephony.Sms.MESSAGE_TYPE_INBOX &&
+                ActivityLogger.wasSmsSeenRecently(row.address, row.body)
+            ) {
+                preferences.setLastSyncedSmsId(row.id)
+                continue
+            }
+
+            val resolvedContact = ContactResolver.resolvePhoneNumber(context, row.address)
+            val title = if (row.type == Telephony.Sms.MESSAGE_TYPE_SENT) {
+                "To: $resolvedContact"
+            } else {
+                "From: $resolvedContact"
+            }
+
+            val queued = queue.enqueueActivity(
+                userId = preferences.userId,
+                pairCode = pairCode,
+                type = ActivityType.SMS.wire,
                 title = title,
                 body = row.body,
-                // Matches CallSmsReceiver.markHandled(address, body), so a broadcast that was
-                // already published live is not published again by the reconciliation pass.
-                dedupeKey = ActivityLogger.keyOf(row.address, row.body)
+                dedupeKey = "sms_id:${row.id}"
             )
-        }
-
-        if (highest > lastId) {
-            preferences.setLastSyncedSmsId(highest)
+            if (queued) {
+                preferences.setLastSyncedSmsId(row.id)
+            } else {
+                return
+            }
         }
     }
 
@@ -284,6 +263,4 @@ object ActivityHistorySyncer {
         val date: Long,
         val type: Int
     )
-
-    private const val TAG = "ActivityHistorySyncer"
 }

@@ -51,6 +51,8 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SECRET_LETTER_SALT: ${{ secrets.SECRET_LETTER_SALT }}
+          SECRET_LETTER_HASH: ${{ secrets.SECRET_LETTER_HASH }}
 
       - name: Rename debug APK
         run: cp app/build/outputs/apk/debug/app-debug.apk "PairSync-v${{ steps.version.outputs.name }}-debug.apk"
@@ -130,6 +132,8 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SECRET_LETTER_SALT: ${{ secrets.SECRET_LETTER_SALT }}
+          SECRET_LETTER_HASH: ${{ secrets.SECRET_LETTER_HASH }}
           RELEASE_STORE_FILE: ${{ github.workspace }}/release.jks
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}

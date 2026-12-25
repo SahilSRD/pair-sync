@@ -60,6 +60,11 @@ object PermissionUtils {
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) ==
             PackageManager.PERMISSION_GRANTED
 
+    /** True when optional contacts permission is granted for resolving call/SMS names. */
+    fun hasContactsAccess(context: Context): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
+            PackageManager.PERMISSION_GRANTED
+
     /**
      * Runtime permissions needed to read images (the live wallpaper) on this Android version:
      * `READ_MEDIA_IMAGES` on Android 13+ and `READ_EXTERNAL_STORAGE` up to Android 12.

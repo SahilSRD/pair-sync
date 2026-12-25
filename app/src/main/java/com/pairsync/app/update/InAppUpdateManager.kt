@@ -91,7 +91,7 @@ class InAppUpdateManager(private val context: Context) {
             error("release feed request failed: ${response.status}")
         }
         val body = response.bodyAsText()
-        val tag = Regex("""releases/tag/([^\"<> ]+)""")
+        val tag = Regex("""releases/tag/([A-Za-z0-9._-]+)""")
             .find(body)
             ?.groupValues
             ?.getOrNull(1)
@@ -253,6 +253,11 @@ class InAppUpdateManager(private val context: Context) {
         const val LATEST_RELEASE_URL =
             "https://api.github.com/repos/$REPO/releases/latest"
         const val ATOM_FEED_URL = "https://github.com/$REPO/releases.atom"
-        val client = HttpClient(Android)
+        val client = HttpClient(Android) {
+            engine {
+                connectTimeout = 10_000
+                socketTimeout = 20_000
+            }
+        }
     }
 }

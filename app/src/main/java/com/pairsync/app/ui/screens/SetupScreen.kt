@@ -1,5 +1,10 @@
 package com.pairsync.app.ui.screens
 
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -9,12 +14,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -47,7 +58,7 @@ private const val RESTRICTED_SETTINGS_TIP =
     "If Notification or Usage access is greyed out on Android 13+, open App Info → 3-dot menu → Allow restricted settings."
 
 /**
- * First launch wizard: display name, PIN creation, pairing and the one time permission setup.
+ * First launch wizard: display name, PIN creation, pairing, and one-time permission setup.
  */
 @Composable
 fun SetupScreen(
@@ -58,6 +69,7 @@ fun SetupScreen(
     onCreatePairCode: () -> Unit,
     onJoinPairCode: (String) -> Unit,
     onContinueToPin: () -> Unit,
+    onBackToWelcome: () -> Unit,
     onContinueToPermissions: () -> Unit,
     onFinishSetup: () -> Unit,
     modifier: Modifier = Modifier
@@ -65,8 +77,9 @@ fun SetupScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Spacer(modifier = Modifier.height(28.dp))
@@ -80,7 +93,7 @@ fun SetupScreen(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         when (step) {
             SetupStep.Welcome -> WelcomeStep(
@@ -89,7 +102,10 @@ fun SetupScreen(
                 onContinue = onContinueToPin
             )
 
-            SetupStep.CreatePin -> PinStep(onCreatePin = onCreatePin)
+            SetupStep.CreatePin -> PinStep(
+                onCreatePin = onCreatePin,
+                onBack = onBackToWelcome
+            )
 
             SetupStep.Pair -> PairStep(
                 state = state,
@@ -113,7 +129,7 @@ private fun WelcomeStep(
     var name by remember { mutableStateOf(initialName) }
 
     CompactCard(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 text = "What should your partner call you?",
                 style = MaterialTheme.typography.titleSmall
@@ -123,7 +139,7 @@ private fun WelcomeStep(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it.take(24) },
@@ -132,14 +148,14 @@ private fun WelcomeStep(
                 textStyle = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.fillMaxWidth()
             )
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Button(
                 onClick = {
                     onSaveDisplayName(name)
                     onContinue()
                 },
                 enabled = name.isNotBlank(),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().height(48.dp)
             ) {
                 Text("Continue", style = MaterialTheme.typography.labelLarge)
             }
@@ -148,7 +164,10 @@ private fun WelcomeStep(
 }
 
 @Composable
-private fun PinStep(onCreatePin: (String) -> Boolean) {
+private fun PinStep(
+    onCreatePin: (String) -> Boolean,
+    onBack: () -> Unit
+) {
     var firstEntry by remember { mutableStateOf("") }
     var secondEntry by remember { mutableStateOf("") }
     var confirming by remember { mutableStateOf(false) }
@@ -166,7 +185,7 @@ private fun PinStep(onCreatePin: (String) -> Boolean) {
 
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
-            text = if (confirming) "Confirm your PIN" else "Create a 4 digit PIN",
+            text = if (confirming) "Confirm your PIN" else "Create a 4-digit PIN",
             style = MaterialTheme.typography.titleSmall
         )
         Text(
@@ -175,7 +194,7 @@ private fun PinStep(onCreatePin: (String) -> Boolean) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         PinDots(filled = if (confirming) secondEntry.length else firstEntry.length, error = error)
         if (error) {
             Text(
@@ -185,7 +204,7 @@ private fun PinStep(onCreatePin: (String) -> Boolean) {
                 modifier = Modifier.padding(top = 6.dp)
             )
         }
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
         NumericKeypad(
             onDigit = { digit ->
                 if (confirming) {
@@ -209,9 +228,28 @@ private fun PinStep(onCreatePin: (String) -> Boolean) {
                 }
             },
             onBackspace = {
-                if (confirming) secondEntry = secondEntry.dropLast(1) else firstEntry = firstEntry.dropLast(1)
+                if (confirming) {
+                    secondEntry = secondEntry.dropLast(1)
+                } else {
+                    firstEntry = firstEntry.dropLast(1)
+                }
             }
         )
+        Spacer(modifier = Modifier.height(10.dp))
+        TextButton(onClick = {
+            if (confirming) {
+                confirming = false
+                secondEntry = ""
+            } else {
+                onBack()
+            }
+        }) {
+            Text(
+                text = if (confirming) "Start over" else "Back",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -222,17 +260,19 @@ private fun PairStep(
     onJoinPairCode: (String) -> Unit,
     onContinue: () -> Unit
 ) {
+    val context = LocalContext.current
     var joinCode by remember { mutableStateOf("") }
+    var copied by remember { mutableStateOf(false) }
 
     CompactCard(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Text(text = "Pair your phones", style = MaterialTheme.typography.titleSmall)
             Text(
-                text = "PairSync only shares data between the two devices that are linked here.",
+                text = "PairSync only shares data between the two devices linked here.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             if (state.pairCode != null) {
                 Text(
@@ -255,18 +295,48 @@ private fun PairStep(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                Button(onClick = onContinue, modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            copyPairCode(context, state.pairCode)
+                            copied = true
+                        },
+                        modifier = Modifier.weight(1f).height(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (copied) "Copied" else "Copy", style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        onClick = { sharePairCode(context, state.pairCode) },
+                        modifier = Modifier.weight(1f).height(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Share", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(onClick = onContinue, modifier = Modifier.fillMaxWidth().height(48.dp)) {
                     Text("Continue", style = MaterialTheme.typography.labelLarge)
                 }
             } else {
                 Button(
                     onClick = onCreatePairCode,
                     enabled = !state.loading,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
                     Text("Create pair code", style = MaterialTheme.typography.labelLarge)
                 }
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = "or join with your partner's code",
                     style = MaterialTheme.typography.labelSmall,
@@ -286,7 +356,8 @@ private fun PairStep(
                     Spacer(modifier = Modifier.width(8.dp))
                     OutlinedButton(
                         onClick = { onJoinPairCode(joinCode) },
-                        enabled = joinCode.length == 6 && !state.loading
+                        enabled = joinCode.length == 6 && !state.loading,
+                        modifier = Modifier.height(48.dp)
                     ) {
                         Text("Join", style = MaterialTheme.typography.labelMedium)
                     }
@@ -324,7 +395,7 @@ private fun PermissionsStep(onFinish: () -> Unit) {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { refreshToken++ }
 
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+    val singlePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { refreshToken++ }
 
@@ -361,6 +432,29 @@ private fun PermissionsStep(onFinish: () -> Unit) {
                 onAction = { permissionLauncher.launch(PermissionUtils.ACTIVITY_RUNTIME_PERMISSIONS) }
             ),
             PermissionEntry(
+                title = "Contacts (optional)",
+                description = "Shows real contact names for calls and SMS",
+                granted = PermissionUtils.hasContactsAccess(context),
+                actionLabel = "Grant",
+                onAction = { singlePermissionLauncher.launch(Manifest.permission.READ_CONTACTS) }
+            ),
+            PermissionEntry(
+                title = "Photos & storage",
+                description = "Lets PairSync read and publish your live wallpaper",
+                granted = PermissionUtils.hasMediaImagesAccess(context),
+                actionLabel = "Grant",
+                onAction = { permissionLauncher.launch(PermissionUtils.mediaImagesPermissions()) }
+            ),
+            PermissionEntry(
+                title = "All Files Access (Wallpaper Sync)",
+                description = "Required on Android 11+ to read the live wallpaper",
+                granted = PermissionUtils.hasAllFilesAccess(),
+                actionLabel = "Open",
+                onAction = {
+                    runCatching { context.startActivity(PermissionUtils.allFilesAccessIntent(context)) }
+                }
+            ),
+            PermissionEntry(
                 title = "Ignore battery optimisations",
                 description = "Keeps the sync service alive in the background",
                 granted = PermissionUtils.isIgnoringBatteryOptimizations(context),
@@ -376,7 +470,7 @@ private fun PermissionsStep(onFinish: () -> Unit) {
                 actionLabel = "Grant",
                 onAction = {
                     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                        notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        singlePermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                 }
             )
@@ -384,9 +478,9 @@ private fun PermissionsStep(onFinish: () -> Unit) {
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text(text = "One time setup", style = MaterialTheme.typography.titleSmall)
+        Text(text = "One-time setup", style = MaterialTheme.typography.titleSmall)
         Text(
-            text = "PairSync needs these permissions to share activity. You can change them any time in the settings.",
+            text = "PairSync needs these permissions to share activity. You can change them any time in Controls.",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -398,8 +492,22 @@ private fun PermissionsStep(onFinish: () -> Unit) {
             )
         }
         Spacer(modifier = Modifier.height(12.dp))
-        Button(onClick = onFinish, modifier = Modifier.fillMaxWidth()) {
+        Button(onClick = onFinish, modifier = Modifier.fillMaxWidth().height(48.dp)) {
             Text("Start sharing", style = MaterialTheme.typography.labelLarge)
         }
+    }
+}
+
+internal fun copyPairCode(context: Context, code: String) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    cm.setPrimaryClip(ClipData.newPlainText("PairSync code", code))
+}
+
+internal fun sharePairCode(context: Context, code: String) {
+    val intent = Intent(Intent.ACTION_SEND)
+        .setType("text/plain")
+        .putExtra(Intent.EXTRA_TEXT, "Pair with me on PairSync using code: $code")
+    runCatching {
+        context.startActivity(Intent.createChooser(intent, "Share pair code"))
     }
 }

@@ -10,52 +10,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /* -------------------------------------------------------------------------------------------- */
-/* Database entities (mirror the Supabase schema)                                               */
-/* -------------------------------------------------------------------------------------------- */
-
-@Serializable
-data class RoomEntity(
-    @SerialName("pair_code") val pairCode: String = "",
-    @SerialName("user_a_id") val userAId: String? = null,
-    @SerialName("user_b_id") val userBId: String? = null
-)
-
-@Serializable
-data class DeviceStatusEntity(
-    @SerialName("user_id") val userId: String,
-    @SerialName("pair_code") val pairCode: String?,
-    @SerialName("display_name") val displayName: String?,
-    @SerialName("current_wallpaper_url") val currentWallpaperUrl: String?,
-    @SerialName("battery_level") val batteryLevel: Int,
-    @SerialName("is_charging") val isCharging: Boolean,
-    @SerialName("app_usage_json") val appUsageJson: JsonArray,
-    @SerialName("last_seen") val lastSeen: String?
-)
-
-/** Payload used when appending to `activity_feed`; the bigint primary key is assigned by Postgres. */
-@Serializable
-data class ActivityInsert(
-    @SerialName("id") val id: Long? = null,
-    @SerialName("user_id") val userId: String,
-    @SerialName("pair_code") val pairCode: String,
-    @SerialName("type") val type: String,
-    @SerialName("title") val title: String,
-    @SerialName("body") val body: String,
-    @SerialName("timestamp") val timestamp: String
-)
-
-@Serializable
-data class ActivityFeedEntity(
-    @SerialName("id") val id: Long = 0L,
-    @SerialName("user_id") val userId: String = "",
-    @SerialName("pair_code") val pairCode: String? = null,
-    @SerialName("type") val type: String = "",
-    @SerialName("title") val title: String? = null,
-    @SerialName("body") val body: String? = null,
-    @SerialName("timestamp") val timestamp: String? = null
-)
-
-/* -------------------------------------------------------------------------------------------- */
 /* UI friendly models                                                                           */
 /* -------------------------------------------------------------------------------------------- */
 

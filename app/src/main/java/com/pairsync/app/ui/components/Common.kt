@@ -14,12 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.BatteryStd
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,12 +24,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.pairsync.app.ui.theme.ChargingAmber
 import com.pairsync.app.ui.theme.PetalCardBottom
 import com.pairsync.app.ui.theme.PetalCardTop
 import com.pairsync.app.ui.theme.PetalHairline
-import com.pairsync.app.ui.theme.OfflineGrey
-import com.pairsync.app.ui.theme.OnlineGreen
 
 /** Small coloured dot used for the online / last seen indicator. */
 @Composable
@@ -73,71 +64,6 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier, trailing: String? 
     }
 }
 
-/**
- * Ultra compact header showing the partner name, presence dot, battery level and the controls
- * button.
- */
-@Composable
-fun CompactTopBar(
-    title: String,
-    subtitle: String,
-    batteryLevel: Int,
-    isCharging: Boolean,
-    isOnline: Boolean,
-    onControlsClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(46.dp)
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        StatusDot(if (isOnline) OnlineGreen else OfflineGrey)
-        Column(modifier = Modifier.padding(start = 8.dp).weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .padding(horizontal = 6.dp, vertical = 3.dp)
-        ) {
-            Icon(
-                imageVector = if (isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
-                contentDescription = "Battery",
-                tint = if (isCharging) ChargingAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(14.dp)
-            )
-            Text(
-                text = "$batteryLevel%",
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.padding(start = 3.dp)
-            )
-        }
-        IconButton(onClick = onControlsClick, modifier = Modifier.size(38.dp)) {
-            Icon(
-                imageVector = Icons.Rounded.Tune,
-                contentDescription = "Controls",
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-    }
-}
-
 /** Compact segmented pill switcher. */
 @Composable
 fun <T> SegmentedToggle(
@@ -161,7 +87,7 @@ fun <T> SegmentedToggle(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(30.dp)
+                    .height(34.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(
                         if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
@@ -182,44 +108,6 @@ fun <T> SegmentedToggle(
                 )
             }
         }
-    }
-}
-
-/** Small selectable chip used by the activity filter row. */
-@Composable
-fun CompactChip(
-    text: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    accent: Color? = null
-) {
-    val background = when {
-        selected -> (accent ?: MaterialTheme.colorScheme.primary)
-        else -> MaterialTheme.colorScheme.surfaceVariant
-    }
-    val foreground = when {
-        selected -> MaterialTheme.colorScheme.onPrimary
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(background)
-            .border(
-                width = 1.dp,
-                color = if (selected) Color.Transparent else MaterialTheme.colorScheme.outline,
-                shape = RoundedCornerShape(8.dp)
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium,
-            color = foreground,
-            maxLines = 1
-        )
     }
 }
 

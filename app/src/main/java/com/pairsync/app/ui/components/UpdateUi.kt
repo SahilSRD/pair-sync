@@ -2,6 +2,8 @@ package com.pairsync.app.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -191,17 +193,17 @@ fun UpdateBanner(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "A fresh Petallock build is ready",
+                    text = "A fresh PairSync build is ready",
                     style = MaterialTheme.typography.labelSmall,
                     color = PetalOnSurfaceVariant
                 )
             }
-            IconButton(onClick = controller::dismiss, modifier = Modifier.size(30.dp)) {
+            IconButton(onClick = controller::dismiss, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Dismiss update",
                     tint = PetalOnSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -297,6 +299,7 @@ fun UpdateBanner(
 @Composable
 fun UpdateSettingsRow(
     controller: UpdateController = rememberUpdateController(autoCheck = true),
+    onVersionTap: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -307,12 +310,22 @@ fun UpdateSettingsRow(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
+                val versionModifier = if (onVersionTap != null) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onVersionTap
+                    )
+                } else {
+                    Modifier
+                }
                 Text(
                     text = controller.update?.let { "v${it.version} is available" }
                         ?: controller.status
                         ?: "Installed v${BuildConfig.VERSION_NAME} · checked against signed GitHub releases",
                     style = MaterialTheme.typography.labelSmall,
-                    color = PetalOnSurfaceVariant
+                    color = PetalOnSurfaceVariant,
+                    modifier = versionModifier
                 )
             }
             Spacer(modifier = Modifier.width(8.dp))

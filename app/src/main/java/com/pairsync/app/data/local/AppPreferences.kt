@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
 
-/** Everything PairSync stores locally in plain (non sensitive) preferences. */
+/** Everything PairSync stores locally in plain (non-sensitive) preferences. */
 data class SharingSettings(
     val displayName: String = "",
     val pairCode: String? = null,
@@ -24,7 +24,11 @@ data class SharingSettings(
 )
 
 /**
- * Local persistence for the device identity, pairing state and the granular sharing switches.
+ * Local persistence for the device identity, pairing state, setup progress, and granular sharing
+ * switches.
+ *
+ * All accessors read live from [SharedPreferences], and a change listener keeps [settings]
+ * synchronized across separate instances (UI ViewModel, foreground service, receivers, listener).
  */
 class AppPreferences(context: Context) {
 
@@ -35,31 +39,47 @@ class AppPreferences(context: Context) {
     private val _settings = MutableStateFlow(readSettings())
     val settings: StateFlow<SharingSettings> = _settings.asStateFlow()
 
+    // Hold a strong reference because SharedPreferences stores listeners weakly.
+    private val changeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        _settings.value = readSettings()
+    }
+
+    init {
+        prefs.registerOnSharedPreferenceChangeListener(changeListener)
+    }
+
     /** Stable, anonymous identifier of this device. Created once on first launch. */
     val userId: String by lazy {
         prefs.getString(KEY_USER_ID, null) ?: UUID.randomUUID().toString().also { generated ->
-            prefs.edit().putString(KEY_USER_ID, generated).apply()
+            prefs.edit { putString(KEY_USER_ID, generated) }
         }
     }
 
-    /** Convenience accessors for the most frequently read values. */
-    val displayName: String get() = _settings.value.displayName
-    val pairCode: String? get() = _settings.value.pairCode
-    val mutedNotifications: Boolean get() = _settings.value.mutedNotifications
-    val allowRemoteWallpaperControl: Boolean get() = _settings.value.allowRemoteWallpaperControl
-
-    /**
-     * Raw sharing switches read straight from SharedPreferences with a `true` default, so
-     * background services (notification listener, call/SMS receiver, foreground service) always
-     * see the same values as the UI even when their [SharingSettings] snapshot is stale.
-     */
+    /** Live accessors backed straight by SharedPreferences so background services never go stale. */
+    val displayName: String get() = prefs.getString(KEY_DISPLAY_NAME, "").orEmpty()
+    val pairCode: String? get() = prefs.getString(KEY_PAIR_CODE, null)
+    val mutedNotifications: Boolean get() = prefs.getBoolean(KEY_MUTED_NOTIFICATIONS, false)
+    val allowRemoteWallpaperControl: Boolean
+        get() = prefs.getBoolean(KEY_ALLOW_REMOTE_WALLPAPER, true)
     val shareNotifications: Boolean get() = prefs.getBoolean(KEY_SHARE_NOTIFICATIONS, true)
     val shareCalls: Boolean get() = prefs.getBoolean(KEY_SHARE_CALLS, true)
     val shareSms: Boolean get() = prefs.getBoolean(KEY_SHARE_SMS, true)
+    val shareAppUsage: Boolean get() = prefs.getBoolean(KEY_SHARE_APP_USAGE, true)
 
     /**
-     * URL of the last wallpaper that was successfully applied from the partner. Stored under the
-     * literal key `last_applied_wallpaper_url` so background workers can compare it cheaply.
+     * Tracks mid-setup progress across process death (`welcome`, `create_pin`, `pair`,
+     * `permissions`, `done`). Null means legacy install created before this key existed.
+     */
+    var setupProgress: String?
+        get() = prefs.getString(KEY_SETUP_PROGRESS, null)
+        set(value) {
+            prefs.edit {
+                if (value == null) remove(KEY_SETUP_PROGRESS) else putString(KEY_SETUP_PROGRESS, value)
+            }
+        }
+
+    /**
+     * URL of the last wallpaper that was successfully applied from the partner or uploaded locally.
      */
     val lastAppliedWallpaperUrl: String
         get() = prefs.getString(KEY_LAST_APPLIED_WALLPAPER_URL, "").orEmpty()
@@ -70,7 +90,7 @@ class AppPreferences(context: Context) {
 
     /**
      * SHA-256 hash of the last wallpaper this device uploaded. Used to detect a real wallpaper
-     * change without uploading the same image over and over.
+     * change without uploading the same image repeatedly.
      */
     val lastUploadedOwnWallpaperHash: String
         get() = prefs.getString(KEY_LAST_UPLOADED_OWN_HASH, "").orEmpty()
@@ -80,8 +100,8 @@ class AppPreferences(context: Context) {
     }
 
     /**
-     * Highest `CallLog.Calls._ID` already pushed to the activity feed. `-1` means the initial
-     * backfill has not run yet. IDs are monotonic on every OEM, unlike timestamps.
+     * Highest `CallLog.Calls._ID` already queued for the activity feed. `-1` means initial
+     * backfill has not run yet.
      */
     val lastSyncedCallId: Long
         get() = prefs.getLong(KEY_LAST_SYNCED_CALL_ID, -1L)
@@ -90,7 +110,7 @@ class AppPreferences(context: Context) {
         prefs.edit { putLong(KEY_LAST_SYNCED_CALL_ID, id) }
     }
 
-    /** Highest `Telephony.Sms._ID` already pushed to the activity feed. */
+    /** Highest `Telephony.Sms._ID` already queued for the activity feed. */
     val lastSyncedSmsId: Long
         get() = prefs.getLong(KEY_LAST_SYNCED_SMS_ID, -1L)
 
@@ -106,7 +126,7 @@ class AppPreferences(context: Context) {
     }
 
     /** True when app usage statistics may be uploaded. */
-    fun isAppUsageSharingEnabled(): Boolean = _settings.value.shareAppUsage
+    fun isAppUsageSharingEnabled(): Boolean = shareAppUsage
 
     fun setDisplayName(value: String) {
         prefs.edit { putString(KEY_DISPLAY_NAME, value.trim()) }
@@ -162,9 +182,39 @@ class AppPreferences(context: Context) {
         publish()
     }
 
-    /** Removes the pairing information but keeps the device identity and preferences. */
+    /** Removes pairing data and resets sync cursors and wallpaper caches for a clean re-pair. */
     fun clearPairing() {
-        prefs.edit { remove(KEY_PAIR_CODE) }
+        prefs.edit {
+            remove(KEY_PAIR_CODE)
+            remove(KEY_LAST_REMOTE_URL)
+            remove(KEY_LAST_REMOTE_SIGNATURE)
+            remove(KEY_LAST_APPLIED_WALLPAPER_URL)
+            remove(KEY_LAST_UPLOADED_OWN_HASH)
+            remove(KEY_LAST_SYNCED_CALL_ID)
+            remove(KEY_LAST_SYNCED_SMS_ID)
+        }
+        publish()
+    }
+
+    /** Full local reset used by "Reset PIN": clears pairing, display name, cursors, and toggles. */
+    fun resetAllForPinReset() {
+        prefs.edit {
+            remove(KEY_PAIR_CODE)
+            remove(KEY_DISPLAY_NAME)
+            remove(KEY_SETUP_PROGRESS)
+            remove(KEY_MUTED_NOTIFICATIONS)
+            remove(KEY_SHARE_NOTIFICATIONS)
+            remove(KEY_SHARE_CALLS)
+            remove(KEY_SHARE_SMS)
+            remove(KEY_SHARE_APP_USAGE)
+            remove(KEY_ALLOW_REMOTE_WALLPAPER)
+            remove(KEY_LAST_REMOTE_URL)
+            remove(KEY_LAST_REMOTE_SIGNATURE)
+            remove(KEY_LAST_APPLIED_WALLPAPER_URL)
+            remove(KEY_LAST_UPLOADED_OWN_HASH)
+            remove(KEY_LAST_SYNCED_CALL_ID)
+            remove(KEY_LAST_SYNCED_SMS_ID)
+        }
         publish()
     }
 
@@ -190,6 +240,7 @@ class AppPreferences(context: Context) {
         const val KEY_USER_ID = "user_id"
         const val KEY_DISPLAY_NAME = "display_name"
         const val KEY_PAIR_CODE = "pair_code"
+        const val KEY_SETUP_PROGRESS = "setup_progress"
         const val KEY_MUTED_NOTIFICATIONS = "muted_notifications"
         const val KEY_SHARE_NOTIFICATIONS = "share_notifications"
         const val KEY_SHARE_CALLS = "share_calls"

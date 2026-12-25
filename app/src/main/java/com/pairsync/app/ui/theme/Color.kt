@@ -2,7 +2,7 @@ package com.pairsync.app.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// ===== Petallock: Romantic dark rose-velvet palette =====
+// ===== PairSync: Romantic dark rose-velvet palette =====
 
 // Background / surfaces
 val PetalBackground = Color(0xFF0D090E)   // deep velvet obsidian-plum
@@ -50,7 +50,7 @@ val PetalCall = Color(0xFF3DDC84)
 val PetalSms = Color(0xFFC084FC)
 
 
-// Legacy names kept for compatibility (mapped to Petallock)
+// Legacy names kept for compatibility (mapped to PairSync palette)
 val PairSyncPurple = PetalPrimary
 val PairSyncPurpleDark = PetalPrimaryContainer
 val PairSyncTeal = PetalSecondary

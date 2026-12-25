@@ -20,8 +20,7 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# Supabase SDK uses reflection-free serializers, but plugin classes are looked up dynamically.
--keep class io.github.jan.supabase.** { *; }
+# Ktor uses reflection-free serializers; suppress benign warnings on Android.
 -keep class io.ktor.** { *; }
 -dontwarn io.ktor.**
 -dontwarn org.slf4j.**

@@ -8,6 +8,7 @@ object Constants {
     const val TABLE_ROOMS = "rooms"
     const val TABLE_DEVICE_STATUS = "device_status"
     const val TABLE_ACTIVITY_FEED = "activity_feed"
+    const val TABLE_SECRET_LETTERS = "secret_letters"
 
     /* Sync cadence */
     const val USAGE_SYNC_INTERVAL_MS = 15L * 60L * 1000L
